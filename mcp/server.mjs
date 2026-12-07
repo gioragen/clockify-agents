@@ -6,7 +6,7 @@ import { allBlocks, DEFAULTS, loadBlocks, loadCache, loadConfig, loadSessions, l
 import { findProject, resolve } from '../core/match.mjs';
 import { repoInfo } from '../core/repo.mjs';
 import { describe, sync } from '../core/sync.mjs';
-import { refreshOff, retitle } from '../core/track.mjs';
+import { refreshOff, retitle, setTracking, tracking } from '../core/track.mjs';
 import { sessionSummary } from '../core/summary.mjs';
 import { buildReport, hm, markdown, saveReport } from '../core/report.mjs';
 
@@ -31,8 +31,12 @@ function currentSession(id) {
   return s;
 }
 
-const logsTo = (r, repo) => (r.action === 'use' ? `${r.project.name} (via ${r.via})`
-  : { ignore: 'not tracked', create: `new project "${repo.name}" on first sync`, hold: 'no project chosen yet' }[r.action]);
+const logsTo = (r) => (r.action === 'use' ? `${r.project.name} (via ${r.via})` : 'no project: pick one to link this repo');
+const BECAUSE = {
+  'no project': 'no project yet: pick one (the first pick for a repo links it)', started: 'started by hand', stopped: 'stopped by hand',
+  autoStart: 'autoStart: the repo was linked when the session was created', 'autoStart off': 'autoStart is off: press Start',
+  'not linked at start': 'the repo had no project when the session was created: press Start',
+};
 
 /** What happens to the current session's time, and why. */
 function sessionView(s) {
@@ -41,8 +45,8 @@ function sessionView(s) {
   return {
     id: s.id, name: v.name,
     reporting: v.on ? 'on' : 'off',
-    because: v.why === 'session' ? 'set for this session' : `autoStart is "${cfg.autoStart}"${v.action !== 'use' ? ' and no project is assigned' : ''}`,
-    project: v.project ? `${v.project} (via ${v.via})` : { ignore: 'not tracked', create: `new project "${v.repo}" on first sync`, hold: 'no project chosen yet' }[v.action],
+    because: BECAUSE[v.why] || v.why,
+    project: v.project ? `${v.project} (via ${v.via})` : 'none',
     entryName: last ? describe(last, cfg) : v.name || `${v.repo}: …`,
     time: hm(v.ms),
   };
@@ -52,8 +56,7 @@ const str = (description) => ({ type: 'string', description });
 const bool = (description) => ({ type: 'boolean', description });
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const SETTINGS = {
-  onNoMatch: (v) => ['hold', 'create', 'default'].includes(v), defaultProject: (v) => typeof v === 'string', billable: (v) => typeof v === 'boolean',
-  autoStart: (v) => ['linked', 'always', 'never'].includes(v), autoLink: (v) => typeof v === 'boolean', countWaits: (v) => typeof v === 'boolean',
+  billable: (v) => typeof v === 'boolean', autoStart: (v) => typeof v === 'boolean', countWaits: (v) => typeof v === 'boolean',
   endOnSessionClose: (v) => typeof v === 'boolean', idleMinutes: (v) => v >= 1 && v <= 240, minMinutes: (v) => v >= 0 && v <= 60, maxSilentMinutes: (v) => v >= 10 && v <= 600,
   describe: (v) => Array.isArray(v) && v.length && v.every((x) => ['commits', 'title', 'branch'].includes(x)), autoRequestsPerHour: (v) => v >= 5 && v <= 5000,
   reportDir: (v) => typeof v === 'string' && /^[~/]/.test(v), reportHour: (v) => Number.isInteger(v) && v >= 0 && v <= 23, notify: (v) => typeof v === 'boolean', statusLine: (v) => typeof v === 'boolean',
@@ -72,7 +75,7 @@ export const tools = {
       let session; try { session = sessionView(currentSession()); } catch {}
       return {
         folder: repo.key, session,
-        repoLogsTo: logsTo(r, repo),
+        repoLogsTo: logsTo(r),
         suggestions: r.suggestions, trackedToday: hm(today.reduce((n, b) => n + b.end - Math.max(b.start, midnight), 0)),
         waitingToSync: blocks.filter((b) => ['open', 'pending', 'sending'].includes(b.status)).length,
         held: held.map((b) => ({ repo: b.repoName, start: local(b.start), duration: hm(b.end - b.start), reason: b.hold === 'project' ? 'needs a project' : b.error })),
@@ -81,22 +84,23 @@ export const tools = {
     },
   },
   track: {
-    description: 'Turn Clockify reporting on or off for the current session, or set its entry name (default: the session name). '
-      + "On also reports the session's earlier unsent time; off holds it back. Call with no arguments to see the session's state.",
+    description: 'Start or stop Clockify reporting for the current session, from now on, or set its entry name (default: the session name). '
+      + 'Starting needs a project (the repo\'s link or one chosen for this session). Call with no arguments to see the session\'s state.',
     schema: obj({
-      enabled: bool('Report this session to Clockify'), reset: bool('Forget the on/off choice and follow the autoStart setting again'),
+      enabled: bool('true starts reporting now, false stops it now; time already recorded is kept as it is'),
+      reset: bool('Forget the manual start/stop and follow autoStart again'),
       name: str('Entry name for this session. Empty string goes back to the session name'),
       session: str('Session id. Default: the running session in this folder'),
     }),
     async run({ enabled, reset, name, session }) {
       const cur = currentSession(session);
-      const s = locked(() => {
-        const x = readJson(sessionFile(cur.id));
-        if (reset) delete x.track; else if (enabled !== undefined) x.track = enabled;
-        if (name !== undefined) x.name = name.trim() || null;
-        writeJson(sessionFile(cur.id), x); return x;
+      if (enabled === true && tracking(cur, cur.turn?.repo || repoInfo(cur.cwd || here())).r.action !== 'use') {
+        throw new Error('This session has no project, so it cannot start. Choose one first (choose_project); the first pick for a repo links it.');
+      }
+      if (enabled !== undefined || reset) setTracking(cur.id, reset ? null : enabled);
+      const s = name === undefined ? readJson(sessionFile(cur.id)) : locked(() => {
+        const x = readJson(sessionFile(cur.id)); x.name = name.trim() || null; writeJson(sessionFile(cur.id), x); return x;
       });
-      if (enabled !== undefined || reset) refreshOff((b) => b.sessionId === s.id);
       if (name !== undefined) retitle(s.id, s.name || s.title || '');
       return sessionView(s);
     },
@@ -106,40 +110,43 @@ export const tools = {
     run: async ({ refresh }) => (await client().projects(refresh ? 0 : undefined)).map(({ id, name, clientName }) => ({ id, name, client: clientName || undefined })),
   },
   choose_project: {
-    description: 'Choose which Clockify project the current repo (all its worktrees) or only this session logs to, or stop tracking it. Time held for lack of a project is sent afterwards.',
+    description: 'Choose which Clockify project the current repo (all its worktrees) or only this session logs to. This is the only way a repo gets linked. '
+      + 'The session the choice is made in starts reporting from its start, unless it was stopped by hand.',
     schema: obj({
-      project: str('Project name or id. Omit when ignore is true'), scope: { type: 'string', enum: ['repo', 'session'], description: 'Default repo' },
+      project: str('Project name or id'), scope: { type: 'string', enum: ['repo', 'session'], description: 'Default repo' },
       repo: str('Another repo key, as shown by status. Default: the current folder'), create: bool('Create the project if it does not exist. Only when the user asked for a new project'),
-      billable: bool('Mark this time billable. Only when the user said so'), ignore: bool('Do not log this repo or session'),
+      billable: bool('Mark this time billable. Only when the user said so'),
       moveThisMonth: bool("Also move this month's already logged entries for the repo"),
       session: str('Session id. Default: the running session in this folder'),
     }),
     async run(a) {
-      if (!a.ignore && !a.project) throw new Error('Give a project, or ignore: true.');
+      if (!a.project) throw new Error('Give a project.');
       if (a.scope === 'session' && (a.repo || a.moveThisMonth)) throw new Error('repo and moveThisMonth only work with scope "repo".');
-      let target = { ignore: true };
-      const api = a.ignore ? null : client();
-      if (!a.ignore) {
-        let p;
-        try { p = findProject(await api.projects(), a.project); } catch {
-          const list = await api.projects(0);
-          try { p = findProject(list, a.project); } catch (e) { if (!a.create || !e.message.startsWith('No active')) throw e; p = await api.createProject(a.project); }
-        }
-        target = { projectId: p.id, projectName: p.name, ...(a.billable !== undefined && { billable: a.billable }) };
+      const api = client();
+      let p;
+      try { p = findProject(await api.projects(), a.project); } catch {
+        const list = await api.projects(0);
+        try { p = findProject(list, a.project); } catch (e) { if (!a.create || !e.message.startsWith('No active')) throw e; p = await api.createProject(a.project); }
       }
-      const given = a.session ? currentSession(a.session) : null;
+      const target = { projectId: p.id, projectName: p.name, ...(a.billable !== undefined && { billable: a.billable }) };
+      let given = null;
+      try { given = currentSession(a.session); } catch (e) { if (a.session || a.scope === 'session') throw e; }
       const key = a.repo || repoInfo(given?.cwd || here()).key;
       let mine;
       if (a.scope === 'session') {
-        const s = given || currentSession();
+        const s = given;
         locked(() => { const x = readJson(sessionFile(s.id)); x.override = target; writeJson(sessionFile(s.id), x); });
         mine = (b) => b.sessionId === s.id;
         for (const b of allBlocks()) if (mine(b) && ['open', 'pending', 'held'].includes(b.status)) patchBlock(b, { override: target });
       } else { link(key, target); mine = (b) => b.repoKey === key; }
-      refreshOff(mine); // a repo that just got a project starts reporting (autoStart "linked")
+      if (given) {
+        // Picking a project is the choice to report this session, from its start; a session stopped by hand stays stopped.
+        locked(() => { const x = readJson(sessionFile(given.id)); if (x.track === undefined && !tracking(x, repoInfo(x.cwd || here())).on) x.track = true; writeJson(sessionFile(given.id), x); });
+        refreshOff((b) => b.sessionId === given.id);
+      }
       for (const b of allBlocks()) if (mine(b) && b.status === 'held') patchBlock(b, { status: 'pending', hold: null });
-      const out = { scope: a.scope || 'repo', logsTo: a.ignore ? 'not tracked' : target.projectName };
-      if (a.moveThisMonth && !a.ignore) {
+      const out = { scope: a.scope || 'repo', logsTo: target.projectName };
+      if (a.moveThisMonth) {
         const blocks = loadBlocks(monthOf(Date.now())).filter((b) => b.repoKey === key && b.status === 'synced' && b.projectId !== target.projectId);
         const from = new Date(); from.setDate(1); from.setHours(0, 0, 0, 0);
         const entries = blocks.length ? new Map((await api.entries(from.getTime(), Date.now(), { tagId: await api.tagId() })).map((e) => [e.id, e])) : new Map();
@@ -212,38 +219,35 @@ export const tools = {
     run: () => sync({ auto: false, retryRejected: true }),
   },
   configure: {
-    description: 'Read or change Clockify tracking settings and auto-project rules. Call with no arguments to read them.',
+    description: 'Read or change Clockify tracking settings (autoStart, auto-stop) and project rules. Call with no arguments to read them.',
     schema: obj({
       set: {
         type: 'object', additionalProperties: false, description: 'Settings to change',
         properties: {
-          onNoMatch: { type: 'string', enum: ['hold', 'create', 'default'], description: 'When no project matches a repo: hold the time, create a project, or use defaultProject' },
-          autoStart: { type: 'string', enum: ['linked', 'always', 'never'], description: 'Which sessions report by default: linked = only when a project is assigned (repo link or session choice), always, or never' },
-          autoLink: bool('Link a repo to a project with a clearly matching name, without asking. Off by default'),
-          idleMinutes: { type: 'number', description: 'Auto-end: an entry ends after this many minutes with no agent work; shorter pauses stay inside it' },
+          autoStart: bool('Auto-start: a session created in a repo linked to a project starts reporting at once, named after the session. Default true'),
+          idleMinutes: { type: 'number', description: 'Auto-stop: an entry ends after this many minutes with no agent work; shorter pauses stay inside it' },
+          endOnSessionClose: bool('Auto-stop: closing, archiving or deleting a session ends its entry at once'),
           countWaits: bool('Count time waiting for the person, unless longer than idleMinutes'),
-          endOnSessionClose: bool('Auto-end: closing or archiving a session ends its entry at once'),
-          defaultProject: str('Project name or id'), billable: bool('Default billable flag'),
+          billable: bool('Default billable flag'),
           minMinutes: { type: 'number', description: 'Shorter blocks are not logged' }, maxSilentMinutes: { type: 'number', description: 'Longer silences are cut out' },
           describe: { type: 'array', items: { type: 'string', enum: ['commits', 'title', 'branch'] }, description: 'First available one becomes the description' },
           autoRequestsPerHour: { type: 'number', description: 'Keep at 20 on the Free plan' }, reportDir: str('Folder for reports'), reportHour: { type: 'number', description: 'Hour on the 1st' }, notify: bool('macOS notification'),
           statusLine: bool('Show the Clockify badge in the agent status line'),
         },
       },
-      addRule: obj({ match: str('Repo key or name, * is a wildcard, e.g. github.com/acme/*'), project: str('Project name or id'), billable: bool('Billable'), ignore: bool('Do not track matching repos') }, ['match']),
+      addRule: obj({ match: str('Repo key or name, * is a wildcard, e.g. github.com/acme/*'), project: str('Project name or id'), billable: bool('Billable') }, ['match', 'project']),
       removeRule: str('The match text of the rule to remove'),
     }),
     async run({ set, addRule, removeRule }) {
       const next = {};
       for (const [k, v] of Object.entries(set || {})) {
         if (!Object.hasOwn(SETTINGS, k) || !SETTINGS[k](v)) throw new Error(`Invalid value for ${k}`);
-        if (k === 'defaultProject') next.defaultProjectId = findProject(await client().projects(), v).id; else next[k] = v;
+        next[k] = v;
       }
       let rule;
       if (addRule) {
-        if (!addRule.ignore && !addRule.project) throw new Error('A rule needs a project or ignore: true.');
-        const p = addRule.ignore ? null : findProject(await client().projects(), addRule.project);
-        rule = { match: addRule.match, ...(p ? { projectId: p.id, projectName: p.name } : { ignore: true }), ...(addRule.billable !== undefined && { billable: addRule.billable }) };
+        const p = findProject(await client().projects(), addRule.project);
+        rule = { match: addRule.match, projectId: p.id, projectName: p.name, ...(addRule.billable !== undefined && { billable: addRule.billable }) };
       }
       if (set || addRule || removeRule) updateConfig((c) => {
         Object.assign(c, next);
@@ -252,7 +256,6 @@ export const tools = {
       });
       const cfg = loadConfig(); const notes = [];
       if ('statusLine' in next) for (const p of platforms) if (p.applyStatusLine) notes.push(`${p.name}: ${p.applyStatusLine(next.statusLine)}`);
-      if (cfg.onNoMatch === 'default' && !cfg.defaultProjectId) throw new Error('Saved, but onNoMatch "default" also needs defaultProject. Until then unmatched time is held.');
       return { ...Object.fromEntries(Object.keys(DEFAULTS).map((k) => [k, cfg[k]])), ...(notes.length && { notes }) };
     },
   },
@@ -264,7 +267,7 @@ async function reply({ method, params = {} }) {
   if (method === 'initialize') {
     return {
       protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[0], capabilities: { tools: {} },
-      serverInfo: { name: 'clockify', version: '1.4.1' }, instructions: 'Clockify time tracking for agent sessions. Sessions are logged automatically; use these tools to turn reporting on or off for a session, choose projects, rename entries, change settings and build reports.',
+      serverInfo: { name: 'clockify', version: '2.0.0' }, instructions: 'Clockify time tracking for agent sessions. Sessions are logged automatically; use these tools to turn reporting on or off for a session, choose projects, rename entries, change settings and build reports.',
     };
   }
   if (method === 'ping') return {};

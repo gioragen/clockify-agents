@@ -52,7 +52,11 @@ before(async () => {
     send(404, { message: 'not found' });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  store.updateConfig((c) => Object.assign(c, { apiBase: `http://127.0.0.1:${server.address().port}`, workspaceId: 'w', userId: 'u', onNoMatch: 'create', autoStart: 'always', autoLink: true, notify: false, reportDir: path.join(tmp, 'reports'), autoRequestsPerHour: 1000 }));
+  db.projects.push({ id: 'p1', name: 'koala-inspector' });
+  store.updateConfig((c) => Object.assign(c, {
+    apiBase: `http://127.0.0.1:${server.address().port}`, workspaceId: 'w', userId: 'u', notify: false, reportDir: path.join(tmp, 'reports'), autoRequestsPerHour: 1000,
+    links: { 'github.com/gyoza/koala-inspector': { projectId: 'p1', projectName: 'koala-inspector' } }, // linked by hand, as a first pick does
+  }));
   store.updateCache((c) => { c.lastReport = '2000-01'; });
   repo = path.join(tmp, 'koala-inspector'); fs.mkdirSync(repo);
   git(repo, 'init', '-q', '-b', 'main'); git(repo, 'config', 'user.email', 'g@x.y'); git(repo, 'config', 'user.name', 'g');
@@ -75,18 +79,18 @@ test('worktrees share their repo key', () => {
   assert.equal(repoInfo(wt).key, 'github.com/gyoza/koala-inspector'); assert.equal(repoInfo(wt).branch, 'feat/x'); assert.equal(repoInfo(wt).name, 'koala-inspector');
 });
 
-test('matching: confident names link, vague ones ask, unknown ones create', () => {
+test('matching: only links, rules and session choices decide; similar names are suggestions', () => {
   const P = (...n) => n.map((name, i) => ({ id: `x${i}`, name, clientName: '' })); const R = (name, owner = 'me') => ({ name, key: `github.com/${owner}/${name}`, git: true });
-  const cfg = { ...store.DEFAULTS, onNoMatch: 'create', autoLink: true };
+  const cfg = { ...store.DEFAULTS, links: {}, rules: [] };
   assert.equal(score(R('aitoday'), { name: 'AI Today' }), 1);
-  assert.equal(resolve(R('koala-inspector-dev'), null, cfg, P('Koala Inspector', 'Other')).project.name, 'Koala Inspector');
-  assert.equal(resolve(R('web', 'acme'), null, cfg, P('Acme')).project.name, 'Acme');
-  assert.deepEqual(resolve(R('finance-agent'), null, cfg, P('Finance')), { action: 'hold', suggestions: ['Finance'] });
-  assert.equal(resolve(R('koala'), null, cfg, P('Koala', 'koala')).action, 'hold');
-  assert.equal(resolve(R('brand-new'), null, cfg, P('Finance')).action, 'create');
-  assert.equal(resolve({ name: 'tmp', key: '/tmp', git: false }, null, cfg, []).action, 'hold');
+  assert.deepEqual(resolve(R('koala-inspector-dev'), null, cfg, P('Koala Inspector', 'Other')), { action: 'hold', suggestions: ['Koala Inspector'] }, 'never linked by name');
+  assert.deepEqual(resolve(R('brand-new'), null, cfg, P('Finance')), { action: 'hold', suggestions: [] }, 'never created');
+  const linked = { ...cfg, links: { 'github.com/me/app': { projectId: 'l', projectName: 'L' } } };
+  assert.deepEqual([resolve(R('app'), null, linked, []).project.id, resolve(R('app'), null, linked, []).via], ['l', 'link']);
+  assert.equal(resolve(R('app'), { projectId: 's', projectName: 'S' }, linked, []).via, 'session', "the session's choice wins");
   const ruled = { ...cfg, rules: [{ match: 'github.com/acme/*', projectId: 'r', projectName: 'R' }] };
-  assert.equal(resolve(R('zzz', 'acme'), null, ruled, []).project.id, 'r'); assert.equal(resolve(R('zzz', 'acmeX'), null, ruled, []).action, 'create');
+  assert.equal(resolve(R('zzz', 'acme'), null, ruled, []).project.id, 'r'); assert.equal(resolve(R('zzz', 'acmeX'), null, ruled, []).action, 'hold');
+  assert.equal(store.loadConfig().autoStart, true); assert.ok(!('autoLink' in store.loadConfig()) && !('onNoMatch' in store.loadConfig()));
   assert.throws(() => findProject(P('App one', 'App two'), 'app'), /several/);
 });
 
@@ -137,7 +141,7 @@ test('background agents keep the turn running', () => {
   assert.deepEqual(of('bg').map((b) => [(b.end - b.start) / M, b.subagents]), [[21, 1]]);
 });
 
-test('sync creates the project once, tags entries, never bills, survives a repeat', async () => {
+test('sync tags entries, never bills, creates no project, survives a repeat', async () => {
   const r = await sync(); assert.equal(r.error, null);
   const n = store.allBlocks().filter((b) => b.status === 'synced').length; assert.equal(db.entries.length, n); assert.ok(n >= 7);
   assert.deepEqual(db.projects.map((p) => p.name), ['koala-inspector']); assert.ok(db.entries.every((e) => e.tagIds[0] === 't1' && e.billable === false));
@@ -171,12 +175,13 @@ test('short blocks are skipped; commits become the description', async () => {
   assert.equal(db.entries.at(-1).description, 'koala-inspector: feat: add login');
 });
 
-test('tools: choose, hold and release, move, edit keeps other fields, delete', async () => {
+test('tools: choose links, edit keeps other fields, move, delete', async () => {
   process.env.CLAUDE_PROJECT_DIR = repo; db.projects.push({ id: 'pf', name: 'Finance', clientName: 'Acme' });
   const fin = path.join(tmp, 'finance-agent'); fs.mkdirSync(fin); git(fin, 'init', '-q'); store.updateCache((c) => { c.projectsAt = 0; });
-  quick('fin', fin, 60); await sync(); assert.equal(of('fin')[0].status, 'held', 'autoStart always: reported, waits for a project');
-  process.env.CLAUDE_PROJECT_DIR = fin; const r = await tools.choose_project.run({ project: 'finance', billable: true });
-  assert.equal(r.sync.sent, 1); const e = db.entries.at(-1); assert.deepEqual([e.projectId, e.billable], ['pf', true]);
+  quick('fin', fin, 60); await sync(); assert.equal(of('fin')[0].off, 'project', 'unlinked repo: nothing starts');
+  process.env.CLAUDE_PROJECT_DIR = fin; await tools.choose_project.run({ project: 'finance', billable: true });
+  await sync(); assert.equal(of('fin')[0].off, 'project', 'linking later does not report a session that never chose');
+  quick('fin2', fin, 58); await sync(); const e = db.entries.at(-1); assert.deepEqual([e.projectId, e.billable], ['pf', true], 'a new session in the linked repo starts');
   await assert.rejects(tools.choose_project.run({ project: 'Nope' }), /No active/);
   await tools.edit_entry.run({ id: e.id, description: 'שלום' }); const f = db.entries.find((x) => x.id === e.id);
   assert.deepEqual([f.description, f.projectId, f.billable, f.start, f.end, f.tagIds], ['שלום', 'pf', true, e.start, e.end, ['t1']]);
@@ -186,52 +191,69 @@ test('tools: choose, hold and release, move, edit keeps other fields, delete', a
   await tools.delete_entry.run({ id: e.id }); assert.ok(!db.entries.some((x) => x.id === e.id));
   handle('UserPromptSubmit', ev('once', fin)); await tools.choose_project.run({ project: 'Finance', scope: 'session' }); handle('Stop', ev('once', fin), Date.now() + 2 * M); handle('SessionEnd', ev('once', fin), Date.now() + 2 * M); await sync();
   assert.equal(db.entries.at(-1).projectId, 'pf');
-  await tools.choose_project.run({ ignore: true }); quick('ign', fin, 50); await sync(); assert.equal(of('ign')[0].status, 'ignored');
   await assert.rejects(tools.configure.run({ set: { apiBase: 'https://evil.test' } }), /Invalid/);
   assert.throws(() => client({ base: 'https://evil.test' }), /Refusing/);
 });
 
-test('toggle: off without a project, on reports the whole session; entries take the session name and follow renames', async () => {
-  await tools.configure.run({ set: { autoStart: 'linked' } });
+test('start and stop: need a project, apply from now on; entries take the session name and follow renames', async () => {
   const scratch = path.join(tmp, 'scratch'); fs.mkdirSync(scratch); process.env.CLAUDE_PROJECT_DIR = scratch;
   const t = Date.now() - 40 * M;
-  handle('UserPromptSubmit', ev('tog', scratch, { session_title: 'Fix login' }), t); handle('Stop', ev('tog', scratch), t + 5 * M);
-  assert.equal(of('tog')[0].off, true, 'not a repo with a project: off by default');
+  handle('SessionStart', ev('tog', scratch, { session_title: 'Fix login', source: 'startup' }), t);
+  handle('UserPromptSubmit', ev('tog', scratch), t); handle('Stop', ev('tog', scratch), t + 5 * M);
+  assert.equal(of('tog')[0].off, 'project', 'no project: off');
   handle('UserPromptSubmit', ev('tog', scratch), Date.now() - 20 * M);
-  assert.equal((await tools.track.run({})).reporting, 'off');
-  assert.equal((await tools.track.run({ enabled: true })).reporting, 'on'); assert.equal(of('tog')[0].off, false, 'earlier time is released');
+  await assert.rejects(tools.track.run({ enabled: true }), /no project/);
   await tools.choose_project.run({ project: 'Finance', scope: 'session' });
-  handle('Stop', ev('tog', scratch), Date.now() - 18 * M); handle('SessionEnd', ev('tog', scratch), Date.now() - 18 * M); await sync();
-  assert.equal(of('tog').length, 1); const id = of('tog')[0].entryId; const e = () => db.entries.find((x) => x.id === id);
-  assert.deepEqual([e().description, e().projectId], ['Fix login', 'pf']);
-  handle('SessionStart', ev('tog', scratch, { session_title: 'Fix login flow' })); await sync(); assert.equal(e().description, 'Fix login flow');
+  assert.equal(of('tog')[0].off, false, 'picking a project reports the session from its start');
+  assert.equal((await tools.track.run({})).reporting, 'on');
+  handle('Stop', ev('tog', scratch), Date.now() - 18 * M);
+  handle('UserPromptSubmit', ev('tog', scratch), Date.now() - 10 * M);
+  const now = Date.now(); assert.equal((await tools.track.run({ enabled: false })).reporting, 'off');
+  handle('Stop', ev('tog', scratch), now + 2 * M); handle('SessionEnd', ev('tog', scratch), now + 2 * M);
+  const n = db.entries.length; await sync();
+  assert.deepEqual(of('tog').map((b) => b.off), [false, 'stopped'], 'stop splits the turn: the part before it is kept');
+  assert.equal(db.entries.length, n + 1); const id = of('tog')[0].entryId; const e = () => db.entries.find((x) => x.id === id);
+  assert.deepEqual([e().description, e().projectId, Date.parse(e().start)], ['Fix login', 'pf', Math.floor(t / 1000) * 1000]);
+  assert.ok(Date.parse(e().end) >= now - 1000 && Date.parse(e().end) <= Date.now());
+  handle('SessionStart', ev('tog', scratch, { session_title: 'Fix login flow', source: 'resume' })); await sync(); assert.equal(e().description, 'Fix login flow');
   handle('UserPromptSubmit', ev('tog', scratch)); await tools.track.run({ name: 'Login work' }); await sync(); assert.equal(e().description, 'Login work');
   e().description = 'edited by hand'; await tools.track.run({ name: '' }); await sync(); assert.equal(e().description, 'edited by hand', 'hand edits win');
-  const n = db.entries.length; await tools.track.run({ enabled: false });
-  handle('Stop', ev('tog', scratch), Date.now() + 3 * M); handle('SessionEnd', ev('tog', scratch), Date.now() + 3 * M); await sync();
-  assert.equal(db.entries.length, n, 'off: nothing sent');
-  await tools.configure.run({ set: { autoStart: 'always' } });
+  handle('Stop', ev('tog', scratch)); handle('SessionEnd', ev('tog', scratch));
 });
 
-test('settings: autoStart, autoLink, endOnSessionClose, countWaits', async () => {
+test('a session starts when created; one with no agent response leaves no trace', async () => {
+  const t = Date.now() - 200 * M; const n = db.entries.length;
+  handle('SessionStart', ev('born', repo, { source: 'startup' }), t); handle('UserPromptSubmit', ev('born'), t + 5 * M); handle('Stop', ev('born'), t + 8 * M); handle('SessionEnd', ev('born'), t + 8 * M);
+  assert.deepEqual(of('born').map((b) => [b.start - t, (b.end - b.start) / M]), [[0, 8]]);
+  handle('SessionStart', ev('slow', repo, { source: 'startup' }), t); handle('UserPromptSubmit', ev('slow'), t + 40 * M); handle('Stop', ev('slow'), t + 42 * M); handle('SessionEnd', ev('slow'), t + 42 * M);
+  assert.deepEqual(of('slow').map((b) => (b.start - t) / M), [40], 'asked after idleMinutes: starts at the prompt');
+  const f = path.join(tmp, 'empty.jsonl'); fs.writeFileSync(f, line(t + 3 * M + 200, 'user'));
+  handle('SessionStart', ev('empty', repo, { source: 'startup', transcript_path: f }), t); handle('UserPromptSubmit', ev('empty'), t + 3 * M); handle('SessionEnd', ev('empty'), t + 6 * M);
+  assert.equal(of('empty')[0].responses, 0);
+  handle('SessionStart', ev('idle', repo, { source: 'startup' }), t); handle('SessionEnd', ev('idle'), t + 50 * M);
+  await sync();
+  assert.deepEqual([of('empty')[0].status, of('empty')[0].reason, of('idle').length], ['skipped', 'empty', 0]);
+  assert.equal(db.entries.length, n + 2, 'born and slow only');
+});
+
+test('settings: autoStart is decided when a session is created; auto-stop; countWaits', async () => {
   const set = (x) => tools.configure.run({ set: x });
-  await set({ autoStart: 'never' }); quick('never', repo, 30); assert.equal(of('never')[0].off, true);
-  const loose = path.join(tmp, 'loose'); fs.mkdirSync(loose);
-  await set({ autoStart: 'always' }); quick('always', loose, 28); assert.equal(of('always')[0].off, false);
-  await sync(); assert.equal(of('always')[0].status, 'held', 'always: reported, waits for a project');
-  await set({ autoStart: 'linked' }); quick('linked', repo, 27); assert.equal(of('linked')[0].off, false, 'linked: the repo has its project');
-  quick('nolink', loose, 26); assert.equal(of('nolink')[0].off, true, 'linked: no project, never auto-started');
-  await set({ autoStart: 'always' });
-  const P = [{ id: 'k', name: 'Koala Inspector', clientName: '' }]; const R = { name: 'koala-inspector', key: 'github.com/x/koala-inspector', git: true };
-  assert.equal(resolve(R, null, store.loadConfig(), P).action, 'use');
-  await set({ autoLink: false }); assert.deepEqual(resolve(R, null, store.loadConfig(), P), { action: 'hold', suggestions: ['Koala Inspector'] }); await set({ autoLink: true });
+  await set({ autoStart: false }); quick('never', repo, 30); assert.equal(of('never')[0].off, 'stopped');
+  await set({ autoStart: true }); quick('auto', repo, 29); assert.equal(of('auto')[0].off, false);
+  const loose = path.join(tmp, 'loose'); fs.mkdirSync(loose); quick('nolink', loose, 26); assert.equal(of('nolink')[0].off, 'project');
+  const late = path.join(tmp, 'late'); fs.mkdirSync(late); git(late, 'init', '-q');
+  handle('SessionStart', ev('late', late, { source: 'startup' }), Date.now() - 25 * M); handle('UserPromptSubmit', ev('late', late), Date.now() - 25 * M);
+  store.updateConfig((c) => { c.links[repoInfo(late).key] = { projectId: 'pf', projectName: 'Finance' }; }); // linked from another session
+  handle('Stop', ev('late', late), Date.now() - 23 * M); handle('SessionEnd', ev('late', late), Date.now() - 23 * M);
+  assert.equal(of('late')[0].off, 'stopped', 'created before the repo was linked: not auto-started');
+  quick('late2', late, 22); assert.equal(of('late2')[0].off, false, 'the next session is');
   await set({ endOnSessionClose: false }); quick('keep', repo, 40); assert.equal(of('keep')[0].status, 'open'); sweep(); assert.equal(of('keep')[0].status, 'pending', 'idle ends it');
   await set({ endOnSessionClose: true, countWaits: false });
   const u = Date.now() - 20 * M; handle('UserPromptSubmit', ev('cw'), u); handle('Wait', ev('cw'), u + 2 * M);
   handle('Resume', ev('cw', repo, { tool_name: 'AskUserQuestion' }), u + 7 * M); handle('Stop', ev('cw'), u + 9 * M); handle('SessionEnd', ev('cw'), u + 9 * M);
   assert.deepEqual(of('cw').map((b) => (b.end - b.start) / M), [2, 2]);
   await set({ countWaits: true });
-  await assert.rejects(set({ autoStart: 'sometimes' }), /Invalid/);
+  await assert.rejects(set({ autoStart: 'always' }), /Invalid/); await assert.rejects(set({ autoLink: true }), /Invalid/);
   assert.equal((await sync()).error, null);
 });
 
@@ -239,8 +261,8 @@ test('status line: badge per state, chained after the existing one, install and 
   const sl = await import('../platforms/claude-code/statusline.mjs');
   const plain = (x) => x.replace(/\x1b\[\d+m/g, '');
   assert.equal(plain(sl.badge({ on: true, action: 'use', project: 'Finance', ms: 65 * M, running: true })), '⏱ Finance 1h05m');
-  assert.equal(plain(sl.badge({ on: true, action: 'hold', ms: 0 })), '⏱ no project 0h00m · /clockify:link');
-  assert.equal(plain(sl.badge({ on: false })), '⏸ Clockify off');
+  assert.equal(plain(sl.badge({ on: false, action: 'hold', ms: 0 })), '⏸ Clockify: no project · /clockify:link');
+  assert.equal(plain(sl.badge({ on: false, action: 'use', project: 'Finance', ms: 0 })), '⏸ Finance · stopped');
   const t = Date.now() - 10 * M; handle('UserPromptSubmit', ev('sl', repo, { session_title: 'Badge' }), t);
   const input = JSON.stringify({ session_id: 'sl', workspace: { current_dir: repo } });
   assert.equal(plain(sl.render(input, { chain: 'echo GSD', now: t + 5 * M })), 'GSD │ ⏱ koala-inspector 0h05m');
@@ -270,20 +292,23 @@ test('report runs once, on the 1st after the set hour, and waits for unsent time
   store.patchBlock(b, { status: 'ignored' });
 });
 
-test('picker: a repo pick replaces an earlier session choice, so the session reports to it', async () => {
-  await tools.configure.run({ set: { autoStart: 'linked', autoLink: false } });
+test('badge: the first pick links the repo and starts the session; start and stop by hand', async () => {
   const dir = path.join(tmp, 'picker'); fs.mkdirSync(dir); git(dir, 'init', '-q'); git(dir, 'remote', 'add', 'origin', 'git@github.com:acme/picker.git');
-  handle('UserPromptSubmit', ev('pick', dir), Date.now() - 2 * M);
-  await tools.choose_project.run({ session: 'pick', scope: 'session', ignore: true }); // the old picker's "Do not log this session"
+  handle('SessionStart', ev('pick', dir, { source: 'startup' }), Date.now() - 3 * M); handle('UserPromptSubmit', ev('pick', dir), Date.now() - 2 * M);
+  store.locked(() => { const x = store.readJson(store.sessionFile('pick')); x.override = { ignore: true }; store.writeJson(store.sessionFile('pick'), x); }); // 1.x "Do not log this session"
   const cli = new URL('../cli/main.mjs', import.meta.url).pathname;
-  const session = (...a) => JSON.parse(execFileSync(process.execPath, [cli, 'session', 'pick', ...a], { env: process.env, stdio: ['ignore', 'pipe', 'inherit'] }).toString());
-  assert.equal(session().on, false);
-  const v = session('project', 'pf');
+  const session = (id, ...a) => JSON.parse(execFileSync(process.execPath, [cli, 'session', id, ...a], { env: process.env, stdio: ['ignore', 'pipe', 'pipe'] }).toString());
+  assert.deepEqual([session('pick').on, session('pick').project], [false, null]);
+  assert.throws(() => session('pick', 'start'), /no project/);
+  const v = session('pick', 'project', 'pf');
   assert.deepEqual([v.on, v.project, v.repoProject, v.override], [true, 'Finance', 'Finance', null]);
   assert.equal(store.loadConfig().links['github.com/acme/picker'].projectName, 'Finance', 'first pick links the repo');
-  const none = session('project', 'none');
-  assert.deepEqual([none.on, none.repoProject], [false, 'Finance'], 'None stops this session, the repo keeps its project');
-  await tools.configure.run({ set: { autoStart: 'always', autoLink: true } });
+  assert.deepEqual([session('pick', 'stop').on, session('pick', 'start').on], [false, true]);
+  handle('SessionStart', ev('pick2', dir, { source: 'startup' })); handle('UserPromptSubmit', ev('pick2', dir));
+  assert.deepEqual([session('pick2').on, session('pick2').project], [true, 'Finance'], 'the next session in the repo starts by itself');
+  const other = session('pick2', 'project', 'p1'); assert.deepEqual([other.project, other.repoProject], ['koala-inspector', 'Finance'], 'later picks are this session only');
+  assert.equal(session('pick2', 'project', 'none').project, 'Finance', 'none goes back to the repo project');
+  for (const id of ['pick', 'pick2']) { handle('Stop', ev(id, dir)); handle('SessionEnd', ev(id, dir)); }
 });
 
 test('parallel hooks do not lose updates', async () => {

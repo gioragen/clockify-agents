@@ -1,6 +1,6 @@
 # clockify-agents
 
-Log AI agent work to [Clockify](https://clockify.me) automatically. Each agent session becomes a time entry, named after the session, in the right project.
+Log AI agent work to [Clockify](https://clockify.me). Link a repo to a project once; from then on every new session there becomes a time entry, named after the session.
 
 - **MCP server** (any MCP client): status, projects, entries, settings, monthly report.
 - **Claude Code plugin**: hooks that start and end entries on their own, plus slash commands.
@@ -31,16 +31,15 @@ Run setup in a terminal: it asks for the key and installs the plugin from that f
 
 ## Use in Claude Code
 
-Tracking is automatic. You can also ask in plain words ("don't log this session", "log this repo to Koala Inspector").
+Pick a project once per repo (in the row above the prompt, or `/clockify:link`). After that, sessions there start and stop by themselves. You can also ask in plain words ("stop logging this session", "log this repo to Koala Inspector").
 
 | Command | Does |
 | --- | --- |
 | `/clockify:setup` | Connect Clockify, or refresh after an update |
 | `/clockify:status` | Is this session reported, project, entry name, time today |
-| `/clockify:track on\|off\|auto` | Report this session or not. `on` also sends its earlier time |
+| `/clockify:track start\|stop\|auto` | Start or stop this session's entry from now on (needs a project); `auto` follows autoStart again |
 | `/clockify:track name <text>` | Entry name for this session (default: session name) |
-| `/clockify:link <project> [--session]` | Project for this repo (all worktrees), or only this session |
-| `/clockify:link ignore` | Never log this repo |
+| `/clockify:link <project> [--session]` | Link this repo (all worktrees) to a project, or set one for this session only |
 | `/clockify:settings [key value]` | Show or change the settings below |
 | `/clockify:report [YYYY-MM]` | Build the monthly report now (also runs on the 1st) |
 
@@ -48,14 +47,12 @@ Tracking is automatic. You can also ask in plain words ("don't log this session"
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `autoStart` | `linked` | Which sessions are reported: `linked` (only when a project is assigned to the repo or session), `always`, `never` |
-| `autoLink` | `false` | Link a repo to a project with a clearly matching name (`aitoday` → "AI Today") without asking |
-| `onNoMatch` | `hold` | Repo matches no project: `hold` and ask, `create` one, or use `defaultProject` |
-| `idleMinutes` | `30` | Auto-end: an entry ends after this long with no agent work; shorter pauses stay in it |
-| `endOnSessionClose` | `true` | Auto-end: closing or archiving a session ends its entry at once |
+| `autoStart` | `true` | Auto-start: a session created in a linked repo starts its entry at creation, named after the session |
+| `idleMinutes` | `30` | Auto-stop: an entry ends after this long with no agent work; shorter pauses stay in it |
+| `endOnSessionClose` | `true` | Auto-stop: closing, archiving or deleting a session ends its entry at once |
 | `countWaits` | `true` | Time waiting for your approval counts (unless longer than `idleMinutes`) |
 | `maxSilentMinutes` | `60` | Silences longer than this are cut (sleeping laptop) |
-| `minMinutes` | `1` | Shorter entries are dropped |
+| `minMinutes` | `1` | Shorter entries are dropped. So is any entry with no agent response |
 | `billable` | `false` | Default billable flag (can be set per project link) |
 | `autoRequestsPerHour` | `20` | Background API budget. Clockify Free allows 30/hour |
 | `statusLine` | `true` | Clockify badge in the Claude Code status line |
@@ -71,12 +68,13 @@ Stored in `~/.clockify-agents/config.json`.
 One row above the prompt, in the desktop app and the terminal:
 
 ```
-◔ [On] [Project: Koala Inspector ▾] 1h12m Fix login [✕]
+◔ [Project: None ▾] [✕]                                   repo not linked yet
+◔ [■ Stop] [Project: Koala Inspector ▾] 1h12m Fix login [✕]   linked
 ```
 
-The mark is blue while the session is reported, grey when not. **On/Off** toggles reporting for this session; the **project picker** sets its project.
-
-The picker starts at **None**: nothing is logged until a project is assigned. The first project you pick for a repo becomes its default, so later sessions there start on their own; after that a pick changes only the current session. **None** stops reporting this session. **✕** hides it; `/clockify-band` brings it back. Hidden is remembered across sessions. It refreshes every 30 seconds and after each turn, and needs the `clockify` plugin set up.
+- **Not linked:** only the picker, starting at **None**. Pick a project to link the repo and start this session from its start. Leave it at None, or press **✕**, and nothing is logged.
+- **Linked:** **Start/Stop** for this session, from now on. The picker changes this session's project only.
+- **✕** hides the row in this session; `/clockify-band` brings it back. The mark is blue while reporting, grey when not. It refreshes every 30 seconds and after each turn, and needs the `clockify` plugin set up.
 
 ## Status line badge
 
@@ -84,13 +82,14 @@ The picker starts at **None**: nothing is logged until a project is assigned. Th
 <your existing status line> │ ⏱ Koala Inspector 1h12m
 ```
 
-Green while the agent works. `⏸ Clockify off` when the session is not reported, `⏱ no project` when it needs `/clockify:link`. Claude Code allows one status line, so setup keeps yours and puts the badge after it; `/clockify:settings statusline off` puts yours back. A backup of your settings is kept at `~/.claude/settings.json.clockify-backup`.
+Green while the agent works. `⏸ Koala Inspector · stopped` when stopped, `⏸ Clockify: no project` when the repo needs `/clockify:link`. Claude Code allows one status line, so setup keeps yours and puts the badge after it; `/clockify:settings statusline off` puts yours back. A backup of your settings is kept at `~/.claude/settings.json.clockify-backup`.
 
 ## How it works
 
-- **Start:** your first prompt in a session, if it is reported. With the default `autoStart: linked`, nothing starts until a project is assigned.
-- **End:** `idleMinutes` with no agent work, or the session closing. The end is the last real activity. Background agents count as work.
-- **Project:** session choice → repo link → your rules → name match → `onNoMatch`. Repo links are keyed by git remote, so all worktrees share one.
+- **Linking:** by hand only. The first project picked in a repo becomes its link (`~/.clockify-agents/config.json`, keyed by git remote, so all worktrees share it). Nothing is guessed or created.
+- **Start:** a session created in a linked repo starts at creation (`autoStart`). In an unlinked repo nothing starts until you pick a project; that session then counts from its start. Start/Stop by hand any time once there is a project, from now on.
+- **Stop:** `idleMinutes` with no agent work, or the session closing, archiving or deletion. The end is the last real activity. Background agents count as work. An entry with no agent response is dropped and never reaches Clockify.
+- **Project:** this session's choice → repo link → your rules (`configure addRule`, also set by hand).
 - **Name:** the session name. Renaming the session renames the entry, unless you edited it in Clockify.
 - **Sync:** finished entries are sent in the background, tagged `claude-code`. Clockify allows one running timer, so entries are never left running, and a timer you started yourself is never touched.
 - **Updates:** the plugin moves on every update, so the hourly job and status line call `~/.clockify-agents/run.sh`, which follows the current install.

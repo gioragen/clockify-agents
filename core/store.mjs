@@ -9,15 +9,12 @@ export const at = (...p) => path.join(HOME, ...p);
 export const DEFAULTS = {
   apiBase: 'https://api.clockify.me/api/v1',
   workspaceId: null,
-  onNoMatch: 'hold',        // hold | create | default
-  defaultProjectId: null,   // used when onNoMatch = default
   billable: false,          // can be overridden per link
   tag: 'claude-code',
-  autoStart: 'linked',      // linked: report only sessions with a project assigned (repo link or session choice) | always | never
-  autoLink: false,          // link a repo to a project with a clearly matching name, without asking
-  idleMinutes: 30,          // auto-end: an entry ends after this long with no agent work; shorter pauses stay inside it
+  autoStart: true,          // auto-start: a session created in a repo linked to a project starts its entry at once
+  idleMinutes: 30,          // auto-stop: an entry ends after this long with no agent work; shorter pauses stay inside it
+  endOnSessionClose: true,  // auto-stop: closing, archiving or deleting a session ends its entry at once
   countWaits: true,         // time waiting for your approval or answer counts, unless longer than idleMinutes
-  endOnSessionClose: true,  // auto-end: closing or archiving a session ends its entry at once
   minMinutes: 1,            // shorter blocks are not sent
   maxSilentMinutes: 60,     // no agent activity for this long = laptop asleep or hung
   describe: ['title', 'commits', 'branch'], // first available; title = session name, sent as is
@@ -26,8 +23,8 @@ export const DEFAULTS = {
   reportHour: 9,
   notify: true,
   statusLine: true,         // Clockify badge in the agent's status line
-  rules: [],                // [{ match: "github.com/acme/*", projectId, projectName, billable }]
-  links: {},                // repoKey -> { projectId, projectName, billable, ignore, auto }
+  rules: [],                // [{ match: "github.com/acme/*", projectId, projectName, billable }]: links by pattern, set by hand
+  links: {},                // repoKey -> { projectId, projectName, billable }: set by the first project picked for the repo
 };
 
 export function readJson(file, fallback) {
@@ -91,7 +88,9 @@ export function locked(fn) {
 export const loadConfig = () => {
   const raw = readJson(at('config.json'), {});
   if (raw.mergeGapMinutes !== undefined && raw.idleMinutes === undefined) raw.idleMinutes = raw.mergeGapMinutes; // 1.0 name
-  return { ...DEFAULTS, ...raw };
+  if (typeof raw.autoStart === 'string') raw.autoStart = raw.autoStart !== 'never'; // 1.x: linked | always | never
+  const { onNoMatch, defaultProjectId, autoLink, ...cfg } = raw; // 1.x: linking was partly automatic, now it is by hand only
+  return { ...DEFAULTS, ...cfg };
 };
 export const updateConfig = (fn) => locked(() => {
   const raw = readJson(at('config.json'), {});

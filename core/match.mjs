@@ -25,7 +25,10 @@ export function score(repo, project) {
 const globMatch = (pattern, text) =>
   new RegExp(`^${pattern.toLowerCase().split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`).test(text.toLowerCase());
 
-/** -> { action: 'use'|'ignore'|'create'|'hold', project?, via?, suggestions? } */
+/**
+ * -> { action: 'use'|'ignore'|'hold', project?, via?, suggestions? }
+ * Linking is by hand only: this session's choice, the repo's link, or a rule. Similar names are only suggestions.
+ */
 export function resolve(repo, override, cfg, projects) {
   const use = (x, via) => (x.ignore ? { action: 'ignore', via } : { action: 'use', project: { id: x.projectId, name: x.projectName }, billable: x.billable, via });
   if (override) return use(override, 'session');
@@ -33,17 +36,8 @@ export function resolve(repo, override, cfg, projects) {
   const rule = cfg.rules.find((r) => globMatch(r.match, repo.key) || globMatch(r.match, repo.name));
   if (rule) return use(rule, 'rule');
 
-  const ranked = projects.filter((p) => !p.archived).map((p) => ({ p, s: score(repo, p) })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s);
-  const [best, next] = ranked;
-  if (cfg.autoLink !== false && best?.s >= 0.75 && !(next && best.s - next.s < 0.05)) return { action: 'use', project: { id: best.p.id, name: best.p.name }, via: 'auto' };
-  const suggestions = ranked.slice(0, 4).map((x) => x.p.name);
-  // Similar names exist, so guessing or creating a near-duplicate would be wrong: ask.
-  if (suggestions.length) return { action: 'hold', suggestions };
-  if (cfg.onNoMatch === 'default' && cfg.defaultProjectId) {
-    const d = projects.find((p) => p.id === cfg.defaultProjectId);
-    if (d) return { action: 'use', project: { id: d.id, name: d.name }, via: 'default' };
-  }
-  if (cfg.onNoMatch === 'create' && repo.git && repo.name.length >= 2) return { action: 'create' };
+  const suggestions = projects.filter((p) => !p.archived).map((p) => ({ p, s: score(repo, p) })).filter((x) => x.s > 0)
+    .sort((a, b) => b.s - a.s).slice(0, 4).map((x) => x.p.name);
   return { action: 'hold', suggestions };
 }
 

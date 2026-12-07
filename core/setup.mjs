@@ -42,9 +42,9 @@ export function plist() {
  * Connects Clockify, schedules the hourly job and installs every platform adapter.
  * Already set up: re-runs without questions (use after moving the folder or updating). --reconfigure asks again.
  * Without a terminal (from an agent): --clipboard reads the key from the clipboard, so it never appears in a
- * transcript; --workspace <name|number> and --create-projects / --hold-projects answer the questions.
+ * transcript; --workspace <name|number> answers the question.
  */
-export async function setup(platforms = [], { reconfigure = false, clipboard = false, workspace = null, createProjects = null } = {}) {
+export async function setup(platforms = [], { reconfigure = false, clipboard = false, workspace = null } = {}) {
   if (mac && /^(Downloads|Desktop|Documents)(\/|$)/.test(path.relative(os.homedir(), ROOT))) {
     throw new Error(`macOS blocks background jobs from reading ${ROOT}. Move this folder somewhere like ~/repos/clockify-agents and run setup there.`);
   }
@@ -86,12 +86,11 @@ export async function setup(platforms = [], { reconfigure = false, clipboard = f
         const n = Number(await question(`Workspace number [${found.workspaces.indexOf(ws) + 1}]: `, ''));
         ws = found.workspaces[n - 1] || ws;
       }
-      const a = createProjects !== null ? (createProjects ? 'y' : 'n')
-        : String(await question('\nWhen a repo matches no Clockify project, create one with the repo name? [y/N] ', 'n')).trim().toLowerCase();
       const changed = loadConfig().workspaceId && loadConfig().workspaceId !== ws.id;
       updateConfig((c) => {
-        Object.assign(c, { apiBase: found.base, workspaceId: ws.id, userId: found.user.id, onNoMatch: a.startsWith('y') ? 'create' : 'hold' });
-        if (changed) { c.links = {}; c.rules = []; delete c.defaultProjectId; } // project ids belong to one workspace
+        Object.assign(c, { apiBase: found.base, workspaceId: ws.id, userId: found.user.id });
+        delete c.onNoMatch; delete c.defaultProjectId; delete c.autoLink; // 1.x: linking is by hand only now
+        if (changed) { c.links = {}; c.rules = []; } // project ids belong to one workspace
       });
       updateCache((c) => { if (changed) { c.projects = null; c.tagIds = {}; } c.lastReport ||= prevMonth(); });
     }

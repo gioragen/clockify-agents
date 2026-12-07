@@ -56,7 +56,7 @@ export function toEvent(hook, e) {
   if (!e.session_id) return null;
   const base = { session: e.session_id, cwd: e.cwd, title: e.session_title, activity: e.transcript_path && { kind: id, path: e.transcript_path } };
   switch (hook) {
-    case 'SessionStart': return ['start', base];
+    case 'SessionStart': return ['start', { ...base, resumed: !!e.source && e.source !== 'startup' }];
     case 'UserPromptSubmit': return e.agent_id ? null : ['prompt', base];
     case 'Wait': return ['wait', base];
     case 'Resume': return ['resume', { ...base, ranMs: /^(AskUserQuestion|ExitPlanMode)$/.test(e.tool_name) ? 0 : e.duration_ms || 0 }];
@@ -82,7 +82,7 @@ function startNotice(e) {
   if (t.r.action === 'hold' && repo.git && allBlocks().some((b) => b.repoKey === repo.key && b.status === 'held' && !b.off)) {
     lines.push(`${repo.name} has time waiting for a project${maybe}. Run /clockify:link to choose one.`);
   } else if (t.r.action === 'hold' && repo.git && maybe) {
-    lines.push(`Not reporting this session: ${repo.name} has no project yet${maybe}. Run /clockify:link to choose one, or /clockify:track on.`);
+    lines.push(`Not reporting this session: ${repo.name} has no project yet${maybe}. Run /clockify:link to choose one; the first pick links the repo.`);
   }
   if (lines.length) updateCache((c) => { if (c.notices) delete c.notices[repo.key]; delete c.reportNotice; });
   return lines;

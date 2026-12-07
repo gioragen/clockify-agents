@@ -1,5 +1,5 @@
 // Sends finished blocks to Clockify. Anything that fails stays in the local queue.
-import { ApiError, client, iso, link } from './api.mjs';
+import { ApiError, client, iso } from './api.mjs';
 import { acquire, allBlocks, loadConfig, log, patchBlock, readJson, sessionFile, updateCache } from './store.mjs';
 import { resolve } from './match.mjs';
 import { sweep, tracking } from './track.mjs';
@@ -30,22 +30,19 @@ export async function sync({ auto = true, retryRejected = false } = {}) {
     for (let b of queue) {
       const cfg = loadConfig();
       if (b.status !== 'sending' && b.end - b.start < cfg.minMinutes * 60_000) { patchBlock(b, { status: 'skipped' }); continue; }
+      // Not a single agent response in this entry: nothing was done, so nothing goes to Clockify.
+      if (b.status !== 'sending' && b.responses === 0) { patchBlock(b, { status: 'skipped', reason: 'empty' }); continue; }
       const repo = { key: b.repoKey, name: b.repoName, git: b.git };
       const direct = b.override || cfg.links[b.repoKey];
       const projects = direct ? [] : await api.projects(fresh ? undefined : 7 * 86_400_000);
-      let r = resolve(repo, b.override, cfg, projects);
-      if (r.action === 'create') r = { action: 'use', via: 'created', project: await api.createProject(b.repoName) };
+      const r = resolve(repo, b.override, cfg, projects);
       if (r.action === 'ignore') { patchBlock(b, { status: 'ignored' }); continue; }
       if (r.action === 'hold' && b.status !== 'held') {
-        // No project assigned: under autoStart "linked" the session is not reported.
+        // The project went away after this was recorded (link removed): not reported until one is chosen again.
         const s = readJson(sessionFile(b.sessionId), null) || {};
-        if (!tracking({ ...s, override: b.override || s.override }, repo, cfg, projects).on) { patchBlock(b, { off: true }); continue; }
+        if (!tracking({ ...s, override: b.override || s.override }, repo, cfg, projects).on) { patchBlock(b, { off: 'project' }); continue; }
       }
       if (r.action === 'hold') { patchBlock(b, { status: 'held', hold: 'project', suggestions: r.suggestions }); out.held++; continue; }
-      if (['auto', 'created'].includes(r.via)) {
-        link(b.repoKey, { projectId: r.project.id, projectName: r.project.name, auto: true });
-        updateCache((c) => { (c.notices ||= {})[b.repoKey] = `${b.repoName} is now logged to "${r.project.name}" (${r.via === 'created' ? 'new project' : 'matched by name'}). Say "log this repo to another project" to change it.`; });
-      }
       const body = {
         start: iso(b.start), end: iso(b.end), description: describe(b, cfg), projectId: r.project.id,
         billable: r.billable ?? cfg.billable, tagIds: [await api.tagId()], type: 'REGULAR',

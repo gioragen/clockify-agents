@@ -1,56 +1,75 @@
 import { expect, test } from 'claude-code/testing'
 
 const BAND = { plugin: 'clockify-band', component: 'AbovePrompt', props: { hasSurvey: false } } as const
-const STATE = {
-  on: true, why: 'autoStart linked', action: 'use', repo: 'koala', project: 'Koala Inspector', via: 'link',
-  name: 'Fix login', ms: 65 * 60_000, running: true, track: null, override: null,
-  projects: [{ id: 'k', name: 'Koala Inspector' }, { id: 'f', name: 'Finance' }],
+const PROJECTS = [{ id: 'k', name: 'Koala Inspector' }, { id: 'f', name: 'Finance' }]
+const LINKED = {
+  on: true, why: 'autoStart', action: 'use', repo: 'koala', project: 'Koala Inspector', via: 'link',
+  name: 'Fix login', ms: 65 * 60_000, running: true, track: null, override: null, repoProject: 'Koala Inspector', projects: PROJECTS,
 }
+const UNLINKED = { ...LINKED, on: false, why: 'no project', action: 'hold', project: null, via: null, ms: 0, repoProject: null }
+type Option = { value: string; label: string }
+const options = (el: any) => el?.props.options as Option[]
 const ok = (state: object) => ({ value: { exitCode: 0, stdout: JSON.stringify(state), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } as any })
 
-test('one row whose controls act through the launcher', async ($, on) => {
+test('unlinked: a picker with None first; picking a project starts the session', async ($, on) => {
   const runs: string[][] = []
-  const stored: Record<string, unknown> = {}
+  let state: object = UNLINKED
   on('env.get', () => ({ value: '/home/me' }))
   on('session.id', () => ({ value: 's1' }))
-  on('store.set', (_, e: any) => { stored[e.key] = e.value; return { value: undefined } as any })
   on('process.run', (_, e) => {
     runs.push([...e.argv])
-    const action = e.argv.slice(4)
-    return ok(action[0] === 'off' ? { ...STATE, on: false } : action[0] === 'project' ? { ...STATE, project: 'Finance' } : STATE)
+    if (e.argv[4] === 'project') state = { ...LINKED, project: 'Finance', repoProject: 'Finance' }
+    return ok(state)
   })
-  // /clockify-band hides, and showing it again refreshes before answering
-  await $.command.run({ command: 'clockify-band' } as any)
-  await $.command.run({ command: 'clockify-band' } as any)
+  await $.command.run({ command: 'clockify-band' } as any) // hide
+  await $.command.run({ command: 'clockify-band' } as any) // show again, refreshing first
   expect(runs[0]).toEqual(['/bin/sh', '/home/me/.clockify-agents/run.sh', 'session', 's1'])
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  const select = await ui.find({ type: 'Select', key: 'project' })
+  expect(select?.props.value).toBe('none')
+  expect(options(select)[0]).toEqual({ value: 'none', label: 'None' })
+  expect(await ui.find({ type: 'Button', key: 'toggle' })).toBeUndefined()
+  await ui.select({ key: 'project', value: 'f' })
+  expect(runs.at(-1)?.slice(4)).toEqual(['project', 'f'])
+  expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('■ Stop')
+  const after = await ui.find({ type: 'Select', key: 'project' })
+  expect(after?.props.value).toBe('f')
+  expect(options(after).some(o => o.value === 'none')).toBe(false)
+  await ui.unmount()
+})
+
+test('linked: Start/Stop, time and name; ✕ hides it for this session', async ($, on) => {
+  const runs: string[][] = []
+  on('env.get', () => ({ value: '/home/me' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('process.run', (_, e) => {
+    runs.push([...e.argv])
+    return ok(e.argv[4] === 'stop' ? { ...LINKED, on: false, why: 'stopped' } : LINKED)
+  })
+  await $.command.run({ command: 'clockify-band' } as any)
+  await $.command.run({ command: 'clockify-band' } as any)
 
   for (const surface of ['desktop', 'terminal'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface } as any)
-    expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('On')
+    expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('■ Stop')
     expect((await ui.find({ type: 'Text', text: '1h05m' }))?.text).toBe('1h05m')
-    expect(await ui.find({ type: 'Button', key: 'open' })).toBeUndefined()
-    expect(await ui.find({ type: 'Button', key: 'close' })).toBeUndefined()
     if (surface === 'desktop') expect((await ui.find({ type: 'Svg' }))?.props.alt).toBe('Clockify: reporting')
     else expect((await ui.find({ type: 'Text', text: /◔/ }))?.text).toBe('◔')
     await ui.unmount()
   }
 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
-  await ui.select({ key: 'project', value: 'f' })
-  expect(runs.at(-1)?.slice(4)).toEqual(['project', 'f'])
-  await ui.select({ key: 'project', value: 'none' })
-  expect(runs.at(-1)?.slice(4)).toEqual(['project', 'none'])
   await ui.press({ key: 'toggle' })
-  expect(runs.at(-1)?.slice(4)).toEqual(['off'])
-  expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('Off')
+  expect(runs.at(-1)?.slice(4)).toEqual(['stop'])
+  expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('▶ Start')
   await ui.press({ key: 'hide' })
-  expect(stored.hidden).toBe(true)
   expect(await ui.find({ type: 'Button', key: 'toggle' })).toBeUndefined()
   await ui.unmount()
 })
 
 test('nothing is drawn before the first answer', async ($, on) => {
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
-  expect(await ui.find({ type: 'Button', key: 'toggle' })).toBeUndefined()
+  expect(await ui.find({ type: 'Select', key: 'project' })).toBeUndefined()
   await ui.unmount()
 })

@@ -12,10 +12,9 @@ const C = { green: '\x1b[32m', yellow: '\x1b[33m', dim: '\x1b[2m', reset: '\x1b[
 /** One short segment: project and session time, or why this session is not reported. */
 export function badge(v) {
   const t = hm(v.ms).replace(' ', '');
-  if (!v.on) return `${C.dim}⏸ Clockify off${C.reset}`;
-  if (v.action === 'ignore') return `${C.dim}⏸ Clockify: repo ignored${C.reset}`;
-  if (v.action === 'hold') return `${C.yellow}⏱ no project ${t} · /clockify:link${C.reset}`;
-  return `${v.running ? C.green : ''}⏱ ${v.project || `new: ${v.repo}`} ${t}${C.reset}`;
+  if (v.action !== 'use') return `${C.dim}⏸ Clockify: no project · /clockify:link${C.reset}`;
+  if (!v.on) return `${C.dim}⏸ ${v.project} · stopped${C.reset}`;
+  return `${v.running ? C.green : ''}⏱ ${v.project} ${t}${C.reset}`;
 }
 
 /** input = the JSON Claude Code sends the status line command. Never throws. */

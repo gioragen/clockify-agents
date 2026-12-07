@@ -3,8 +3,9 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Clock } from '../types'
 
-// Clockify above the prompt: one row with On/Off, the project picker, time and entry name;
-// ✕ hides it (remembered across sessions, /clockify-band shows it again). All state and every change go through the clockify-agents launcher:
+// Clockify above the prompt, one row per session. Without a project: a picker (None first); picking one links an
+// unlinked repo and starts this session. With a project: Start/Stop, the picker, time and entry name.
+// ✕ hides the row for this session only; /clockify-band shows it again. All state and every change go through the clockify-agents launcher:
 // ~/.clockify-agents/run.sh session <id> [action...], which prints the session's state as JSON.
 const clock = atom({ plugin: 'clockify-band', key: 'clock' } as const, null, { shape: 'clock-1' })
 const isHidden = atom({ plugin: 'clockify-band', key: 'isHidden' } as const, false)
@@ -18,13 +19,13 @@ function mark(on: boolean) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M11.7 4.3A5.2 5.2 0 1 0 11.7 11.7" fill="none" stroke="${color}" stroke-width="2.4" stroke-linecap="round"/><circle cx="8" cy="8" r="1.9" fill="${color}"/></svg>`
 }
 
-/** The picker's options: None, then every project. None means this session is not reported. */
+/** The picker's options: every project, after None while the session has none. */
 function projectOptions(c: Clock) {
   const current = c.projects.find(p => p.name === c.project)
-  return {
-    value: current?.id ?? 'none',
-    options: [{ value: 'none', label: 'None' }, ...c.projects.map(p => ({ value: p.id, label: p.name }))],
-  }
+  const projects = c.projects.map(p => ({ value: p.id, label: p.name }))
+  return current
+    ? { value: current.id, options: projects }
+    : { value: 'none', options: [{ value: 'none', label: 'None' }, ...projects] }
 }
 
 let busy = false
@@ -51,18 +52,15 @@ async function refresh($: EngineInterface, action: string[] = []) {
   }
 }
 
-/** Hides or shows the whole thing, remembered across sessions. */
+/** Hides or shows the row in this session. */
 async function setHidden($: EngineInterface, hidden: boolean) {
   await update($, isHidden, () => hidden)
-  await $.store.set('hidden', hidden)
 }
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
-    await $.command.register({ name: 'clockify-band', description: 'Show or hide Clockify above the prompt' })
-    const hidden = (await $.store.get('hidden')) === true
-    await update($, isHidden, () => hidden)
+    await $.command.register({ name: 'clockify-band', description: 'Show or hide Clockify above the prompt in this session' })
     void refresh($).catch(() => undefined)
     $.clock.every(30_000, () => refresh($))
     return started
@@ -109,7 +107,7 @@ export const register: Register = on => {
         label="✕"
         onPress={() => {
           void setHidden($, true)
-          $.ui.toast('Clockify hidden. /clockify-band brings it back.')
+          $.ui.toast('Clockify hidden in this session. /clockify-band brings it back.')
         }}
       />
     )
@@ -117,20 +115,25 @@ export const register: Register = on => {
       ? <els.Svg source={mark(c.on)} alt={c.on ? 'Clockify: reporting' : 'Clockify: not reported'} width={14} height={14} />
       : <Text color={c.on ? 'cyan' : undefined} dimColor={!c.on}>◔</Text>
 
-
     const pick = projectOptions(c)
+    const picker = (
+      <Select key="project" label="Project" options={pick.options} value={pick.value} onSelect={value => void refresh($, ['project', value])} />
+    )
+    if (!c.project) {
+      return (
+        <Box flexDirection="row" gap={1}>
+          {icon}
+          {picker}
+          {hide}
+        </Box>
+      )
+    }
     return (
       <Box flexDirection="row" gap={1}>
         {icon}
-        <Button key="toggle" label={c.on ? 'On' : 'Off'} onPress={() => void refresh($, [c.on ? 'off' : 'on'])} />
-        <Select
-          key="project"
-          label="Project"
-          options={pick.options}
-          value={pick.value}
-          onSelect={value => void refresh($, ['project', value])}
-        />
-        {c.on && <Text>{hm(c.ms)}</Text>}
+        <Button key="toggle" label={c.on ? '■ Stop' : '▶ Start'} onPress={() => void refresh($, [c.on ? 'stop' : 'start'])} />
+        {picker}
+        {c.ms > 0 && <Text dimColor={!c.on}>{hm(c.ms)}</Text>}
         {c.name && <Text dimColor>{c.name}</Text>}
         {hide}
       </Box>

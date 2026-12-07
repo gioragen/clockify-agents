@@ -1,7 +1,7 @@
 // Turns agent session events into work blocks. Platform-neutral and local only: no network here.
 //
 // Platform adapters (see platforms/) translate their own hook payloads into these events:
-//   start    { session, cwd, title?, activity? }   a session opened
+//   start    { session, cwd, title?, activity?, resumed? }   a session opened; resumed = an existing one reopened
 //   prompt   { session, cwd, title?, activity? }   the person asked the agent for something: a turn starts
 //   wait     { session }                           the agent is blocked on the person (permission, question)
 //   resume   { session, ranMs? }                   the block ended; ranMs = time the tool itself ran, which counts
@@ -42,28 +42,33 @@ export function segments(start, end, times, waits, maxSilent, keepWait = 0) {
 }
 
 /**
- * Whether a session's time is reported to Clockify: its own toggle if set,
- * otherwise the autoStart setting: linked (on only when a project is assigned), always, or never.
+ * Whether a session's time is reported to Clockify. Never without a project (this session's choice, the repo's
+ * link or a rule). Then: started or stopped by hand, else autoStart as it applied when the session was created.
+ * why: 'no project' | 'started' | 'stopped' | 'autoStart' | 'autoStart off' | 'not linked at start'
  */
 export function tracking(s, repo, cfg = loadConfig(), projects = loadCache().projects || []) {
   const r = resolve(repo, s?.override || null, cfg, projects);
-  if (typeof s?.track === 'boolean') return { on: s.track, why: 'session', r };
-  // linked: only when a project is actually assigned (this session, the repo's link, or a rule). No guessing.
-  const on = { always: true, never: false }[cfg.autoStart] ?? r.action === 'use';
-  return { on, why: `autoStart ${cfg.autoStart}`, r };
+  if (r.action !== 'use') return { on: false, why: 'no project', r };
+  if (typeof s?.track === 'boolean') return { on: s.track, why: s.track ? 'started' : 'stopped', r };
+  if (cfg.autoStart === false) return { on: false, why: 'autoStart off', r };
+  const on = s?.auto ?? true; // sessions from before 2.0 have no `auto`
+  return { on, why: on ? 'autoStart' : 'not linked at start', r };
 }
+
+/** A block's `off`: false while reported, else why not. Only 'project' blocks are released by a later project choice. */
+const offReason = (t) => (t.on ? false : t.why === 'no project' ? 'project' : 'stopped');
 
 const recent = () => blockMonths().slice(-2).flatMap(loadBlocks);
 
-/** Re-decides `off` for unsent blocks after a toggle or a project choice changed. */
+/** After a project was chosen: unsent blocks that were off for lack of a project follow the session's state now. */
 export function refreshOff(match) {
   const cfg = loadConfig(); const projects = loadCache().projects || []; const sessions = new Map();
   for (const b of recent()) {
-    if (!match(b) || !UNSENT.includes(b.status)) continue;
+    if (!match(b) || !UNSENT.includes(b.status) || !(b.off === 'project' || b.off === true)) continue;
     if (!sessions.has(b.sessionId)) sessions.set(b.sessionId, readJson(sessionFile(b.sessionId), null) || {});
     const s = sessions.get(b.sessionId);
-    const off = !tracking({ ...s, override: b.override || s.override }, { key: b.repoKey, name: b.repoName, git: b.git }, cfg, projects).on;
-    if (!!b.off !== off) patchBlock(b, { off });
+    const off = offReason(tracking({ ...s, override: b.override || s.override }, { key: b.repoKey, name: b.repoName, git: b.git }, cfg, projects));
+    if (b.off !== off) patchBlock(b, { off });
   }
 }
 
@@ -75,15 +80,15 @@ export function retitle(sessionId, title) {
 }
 
 function load(id) {
-  const s = readJson(sessionFile(id), null) || { id, waits: [], subagents: 0 };
+  const s = readJson(sessionFile(id), null) || { id, waits: [], subagents: 0, isNew: true };
   if (s.transcript && !s.activity) { s.activity = { kind: 'claude-code', path: s.transcript }; delete s.transcript; } // 1.0 sessions
   return s;
 }
 const save = (s) => writeJson(sessionFile(s.id), s);
 
-function addSegments(s, segs, cfg) {
+function addSegments(s, segs, cfg, responded) {
   const { repo } = s.turn;
-  const off = !tracking(s, repo, cfg).on;
+  const off = offReason(tracking(s, repo, cfg));
   let block = s.blockId ? recent().find((b) => b.id === s.blockId) : null;
   segs.forEach(([a, b], i) => {
     // Only a turn's first segment can continue the entry: later ones were cut by a silence or an excluded wait.
@@ -92,7 +97,7 @@ function addSegments(s, segs, cfg) {
       if (block?.status === 'open') patchBlock(block, { status: 'pending' });
       block = {
         id: randomUUID(), sessionId: s.id, repoKey: repo.key, repoName: repo.name, git: repo.git, start: a, end: b,
-        activeMs: 0, turns: 0, subagents: 0, commits: [], status: 'open', override: s.override || null,
+        activeMs: 0, turns: 0, responses: 0, subagents: 0, commits: [], status: 'open', override: s.override || null,
       };
     }
     block.end = Math.max(block.end, b);
@@ -101,21 +106,26 @@ function addSegments(s, segs, cfg) {
     block.branch = repo.branch || block.branch || '';
     block.title = s.name || s.title || block.title || '';
     for (const c of commitsBetween(s.turn.cwd, a, b)) if (!block.commits.includes(c)) block.commits.push(c);
-    if (i === segs.length - 1) { block.turns++; block.subagents += s.subagents; s.subagents = 0; }
+    if (i === segs.length - 1) { block.turns++; block.responses = (block.responses || 0) + (responded ? 1 : 0); block.subagents += s.subagents; s.subagents = 0; }
     saveBlock(block);
   });
   s.blockId = block?.id;
 }
 
-/** `exact` = we saw the turn end. Otherwise (Esc, crash) the last recorded activity is the end. */
-function closeTurn(s, now, exact, cfg) {
+/**
+ * `exact` = the turn ends at `now`: the agent answered (stop) or it was split there (manual start/stop).
+ * Otherwise (Esc, crash) the last recorded activity is the end. `answered` = the agent finished a response.
+ */
+function closeTurn(s, now, exact, cfg, answered = false) {
   if (!s.turn) return;
   const times = activity(s, s.turn.start, exact ? now : now - 1500);
   const end = exact ? now : (times.at(-1) ?? s.turn.lastStop ?? s.turn.start);
+  // An entry with no agent response at all is dropped at sync, with no trace in Clockify.
+  const responded = answered || !!s.turn.lastStop || times.some((t) => t - s.turn.prompted > 1000);
   // Still "waiting" means the request was denied or cancelled: the wait ended at the next sign of activity.
   if (s.waitSince) { s.waits.push([s.waitSince, times.find((t) => t > s.waitSince) ?? Math.max(s.waitSince, end)]); clearWait(s); }
   const segs = segments(s.turn.start, Math.max(end, s.turn.lastStop ?? 0), times, s.waits, cfg.maxSilentMinutes * MIN, cfg.countWaits ? cfg.idleMinutes * MIN : 0);
-  if (segs.length) addSegments(s, segs, cfg);
+  if (segs.length) addSegments(s, segs, cfg, responded);
   s.turn = null; s.waits = [];
 }
 const clearWait = (s) => { s.waitSince = null; fs.rmSync(waitFile(s.id), { force: true }); };
@@ -129,12 +139,21 @@ export function handle(kind, e, now = Date.now()) {
     if (e.title && e.title !== s.title) { s.title = e.title; if (!s.name) retitle(s.id, s.title); }
     s.seen = now;
 
+    if (s.isNew && e.cwd) {
+      // autoStart is decided once, when the session is created: on only in a repo that already has a project.
+      delete s.isNew;
+      s.auto = tracking({}, repoInfo(e.cwd), cfg, []).on;
+      if (kind === 'start' && !e.resumed) s.created = now;
+    }
     if (kind === 'start') {
       s.cwd = e.cwd; s.ended = false;
     } else if (kind === 'prompt') {
       closeTurn(s, now, false, cfg);
       s.cwd = e.cwd; s.ended = false;
-      s.turn = { start: now, cwd: e.cwd, repo: repoInfo(e.cwd) };
+      // The first entry starts when the session was created, unless the person took longer than idleMinutes to ask.
+      const fromCreation = !s.prompted && s.created && cfg.countWaits && now - s.created <= cfg.idleMinutes * MIN;
+      s.turn = { start: fromCreation ? s.created : now, prompted: now, cwd: e.cwd, repo: repoInfo(e.cwd) };
+      s.prompted = true;
     } else if (kind === 'wait') {
       if (s.turn && !s.waitSince) {
         s.waitSince = now;
@@ -151,13 +170,42 @@ export function handle(kind, e, now = Date.now()) {
       s.turn.repo.branch = repoInfo(e.cwd || s.turn.cwd).branch || s.turn.repo.branch;
       // Helper agents still running: leave the turn open, their activity decides where it ends.
       if (e.background) s.turn.lastStop = now;
-      else closeTurn(s, now, true, cfg);
+      else closeTurn(s, now, true, cfg, true);
     } else if (kind === 'end') {
       closeTurn(s, now, false, cfg);
       const b = s.blockId && recent().find((x) => x.id === s.blockId);
       // endOnSessionClose off: the entry stays open, so reopening the session soon continues it.
       if (cfg.endOnSessionClose) { if (b?.status === 'open') patchBlock(b, { status: 'pending' }); s.blockId = null; }
       s.ended = true;
+    }
+    save(s);
+    return s;
+  });
+}
+
+/**
+ * Start (true), stop (false) or back to autoStart (null) by hand, from now on: time already recorded keeps its state.
+ * A running turn is split at `now`, and the current entry ends there, so the next one starts fresh.
+ */
+export function setTracking(id, on, now = Date.now()) {
+  const cfg = loadConfig();
+  return locked(() => {
+    const s = load(id);
+    if (s.isNew) throw new Error(`Unknown session ${id}.`);
+    const repo = s.turn?.repo || repoInfo(s.cwd || process.cwd());
+    const prev = s.track;
+    const set = (v) => { if (typeof v === 'boolean') s.track = v; else delete s.track; };
+    const wasOn = tracking(s, repo, cfg).on;
+    set(on);
+    if (tracking(s, repo, cfg).on !== wasOn) {
+      if (s.turn) {
+        const { cwd, prompted } = s.turn;
+        set(prev); closeTurn(s, now, true, cfg); set(on); // the part up to now keeps its old state
+        s.turn = { start: now, prompted, cwd, repo };
+      }
+      const b = s.blockId && recent().find((x) => x.id === s.blockId);
+      if (b?.status === 'open') patchBlock(b, { status: 'pending' });
+      s.blockId = null;
     }
     save(s);
     return s;

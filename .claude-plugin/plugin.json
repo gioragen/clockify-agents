@@ -1,8 +1,8 @@
 {
   "name": "clockify",
   "displayName": "Clockify for agents",
-  "version": "1.4.1",
-  "description": "Logs Claude Code sessions to Clockify: per-session on/off, project per repo or session, entries named after the session, monthly report.",
+  "version": "2.0.0",
+  "description": "Logs Claude Code sessions to Clockify: link a repo once, sessions start and stop by themselves, Start/Stop by hand, entries named after the session, monthly report.",
   "author": {
     "name": "Gyoza.Dev"
   },

@@ -2,7 +2,7 @@
 export type Clock = {
   on: boolean
   why: string
-  action: 'use' | 'hold' | 'create' | 'ignore'
+  action: 'use' | 'hold' | 'ignore'
   repo: string
   project: string | null
   via: string | null
