@@ -17,6 +17,6 @@ export type Clock = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'clockify-band': { clock: Shaped<Clock | null>; isHidden: boolean; isOpen: boolean; error: string | null }
+    'clockify-band': { clock: Shaped<Clock | null>; isHidden: boolean; error: string | null }
   }
 }

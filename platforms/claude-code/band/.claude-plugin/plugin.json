@@ -1,7 +1,7 @@
 {
   "name": "clockify-band",
-  "version": "0.3.0",
-  "description": "Clockify chip above the prompt that opens into On/Off, project picker and session time",
+  "version": "0.4.0",
+  "description": "Clockify row above the prompt: On/Off, project picker and session time",
   "types": "./types/index.d.ts",
   "author": {
     "name": "Gyoza.Dev"

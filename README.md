@@ -62,21 +62,21 @@ Tracking is automatic. You can also ask in plain words ("don't log this session"
 
 Stored in `~/.clockify-agents/config.json`.
 
-## Clockify chip above the prompt (optional)
+## Clockify row above the prompt (optional)
 
 ```
 /plugin install clockify-band@gyoza
 ```
 
-A small chip above the prompt, in the desktop app and the terminal:
+One row above the prompt, in the desktop app and the terminal:
 
 ```
-◔ [1h12m Koala Inspector ▸] [✕]        ◔ [No project ▸] [✕]
+◔ [On] [Project: Koala Inspector ▾] 1h12m Fix login [✕]
 ```
 
-The mark is blue while the session is reported, grey when not. Click the chip to open the full row: **On/Off**, the **project picker**, the entry name, and **◂** to close it again.
+The mark is blue while the session is reported, grey when not. **On/Off** toggles reporting for this session; the **project picker** sets its project.
 
-The picker starts at **None**: nothing is logged until a project is assigned. The first project you pick for a repo becomes its default, so later sessions there start on their own; after that a pick changes only the current session. **None** stops reporting this session. **✕** hides it; `/clockify-band` brings it back. Open or closed and hidden are remembered across sessions. It refreshes every 30 seconds and after each turn, and needs the `clockify` plugin set up.
+The picker starts at **None**: nothing is logged until a project is assigned. The first project you pick for a repo becomes its default, so later sessions there start on their own; after that a pick changes only the current session. **None** stops reporting this session. **✕** hides it; `/clockify-band` brings it back. Hidden is remembered across sessions. It refreshes every 30 seconds and after each turn, and needs the `clockify` plugin set up.
 
 ## Status line badge
 

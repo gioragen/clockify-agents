@@ -3,22 +3,14 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Clock } from '../types'
 
-// Clockify above the prompt: a small chip (`◔ 1h12m Koala ▸`) that opens into the full row
-// (On/Off, project picker, entry name) and closes again; ✕ hides it. Open and hidden are remembered
-// across sessions. All state and every change go through the clockify-agents launcher:
+// Clockify above the prompt: one row with On/Off, the project picker, time and entry name;
+// ✕ hides it (remembered across sessions, /clockify-band shows it again). All state and every change go through the clockify-agents launcher:
 // ~/.clockify-agents/run.sh session <id> [action...], which prints the session's state as JSON.
 const clock = atom({ plugin: 'clockify-band', key: 'clock' } as const, null, { shape: 'clock-1' })
 const isHidden = atom({ plugin: 'clockify-band', key: 'isHidden' } as const, false)
-const isOpen = atom({ plugin: 'clockify-band', key: 'isOpen' } as const, false)
 const error = atom({ plugin: 'clockify-band', key: 'error' } as const, null)
 
 const hm = (ms: number) => `${Math.floor(ms / 3_600_000)}h${String(Math.floor((ms % 3_600_000) / 60_000)).padStart(2, '0')}m`
-
-/** The chip's words: time and project when reported, or why not. */
-function chipLabel(c: Clock) {
-  if (c.on) return `${hm(c.ms)} ${c.project ?? c.repo} ▸`
-  return c.project ? `Off · ${c.project} ▸` : 'No project ▸'
-}
 
 /** A clock-ring mark in Clockify's blue (grey when the session is not reported). Terminal has no SVG. */
 function mark(on: boolean) {
@@ -59,12 +51,6 @@ async function refresh($: EngineInterface, action: string[] = []) {
   }
 }
 
-/** Opens or closes the full row, remembered across sessions. */
-async function setOpen($: EngineInterface, open: boolean) {
-  await update($, isOpen, () => open)
-  await $.store.set('open', open)
-}
-
 /** Hides or shows the whole thing, remembered across sessions. */
 async function setHidden($: EngineInterface, hidden: boolean) {
   await update($, isHidden, () => hidden)
@@ -76,9 +62,7 @@ export const register: Register = on => {
     const started = await next(e)
     await $.command.register({ name: 'clockify-band', description: 'Show or hide Clockify above the prompt' })
     const hidden = (await $.store.get('hidden')) === true
-    const open = (await $.store.get('open')) === true
     await update($, isHidden, () => hidden)
-    await update($, isOpen, () => open)
     void refresh($).catch(() => undefined)
     $.clock.every(30_000, () => refresh($))
     return started
@@ -107,7 +91,6 @@ export const register: Register = on => {
     if (e.props.hasSurvey || (await read($, isHidden))) return next(e)
     const c = await read($, clock)
     const err = await read($, error)
-    const open = await read($, isOpen)
     const els = $.ui.resolve(e)
     const { Box, Button, Select, Text } = els
 
@@ -134,15 +117,6 @@ export const register: Register = on => {
       ? <els.Svg source={mark(c.on)} alt={c.on ? 'Clockify: reporting' : 'Clockify: not reported'} width={14} height={14} />
       : <Text color={c.on ? 'cyan' : undefined} dimColor={!c.on}>◔</Text>
 
-    if (!open) {
-      return (
-        <Box flexDirection="row" gap={1}>
-          {icon}
-          <Button key="open" label={chipLabel(c)} onPress={() => void setOpen($, true)} />
-          {hide}
-        </Box>
-      )
-    }
 
     const pick = projectOptions(c)
     return (
@@ -158,7 +132,6 @@ export const register: Register = on => {
         />
         {c.on && <Text>{hm(c.ms)}</Text>}
         {c.name && <Text dimColor>{c.name}</Text>}
-        <Button key="close" label="◂" onPress={() => void setOpen($, false)} />
         {hide}
       </Box>
     )
