@@ -1,0 +1,14 @@
+{
+  "name": "clockify",
+  "displayName": "Clockify for agents",
+  "version": "1.0.0",
+  "description": "Logs Claude Code agent work to Clockify, picks the project automatically and writes a monthly report.",
+  "author": { "name": "Gyoza.Dev" },
+  "license": "MIT",
+  "mcpServers": {
+    "clockify": {
+      "command": "/bin/sh",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/run.sh", "mcp"]
+    }
+  }
+}

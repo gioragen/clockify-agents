@@ -1,0 +1,69 @@
+// Sends finished blocks to Clockify. Anything that fails stays in the local queue.
+import { ApiError, client, iso, link } from './api.mjs';
+import { acquire, allBlocks, loadConfig, log, patchBlock, updateCache } from './store.mjs';
+import { resolve } from './match.mjs';
+import { sweep } from './track.mjs';
+
+export function describe(b, cfg) {
+  const commits = b.commits.slice(0, 5).join('; ') + (b.commits.length > 5 ? ` (+${b.commits.length - 5} more)` : '');
+  const parts = { commits, title: b.title, branch: b.branch };
+  const text = cfg.describe.map((k) => parts[k]).find(Boolean) || 'Agent work';
+  return `${b.repoName}: ${text}`.slice(0, 1000);
+}
+
+export const waiting = (b) => b.status === 'pending' || b.status === 'sending' || (b.status === 'held' && b.hold === 'project');
+
+export async function sync({ auto = true, retryRejected = false } = {}) {
+  const release = acquire('sync', auto ? 0 : 25_000);
+  if (!release) return { busy: true, sent: 0 };
+  const out = { sent: 0, held: 0, error: null };
+  try {
+    sweep();
+    if (retryRejected) for (const b of allBlocks()) if (b.status === 'held' && b.hold === 'rejected') patchBlock(b, { status: 'pending', hold: null });
+    const queue = allBlocks().filter(waiting).sort((a, b) => a.start - b.start);
+    if (!queue.length) return out;
+    const api = client({ auto });
+    const fresh = queue.some((b) => b.status !== 'held');
+    for (let b of queue) {
+      const cfg = loadConfig();
+      if (b.status !== 'sending' && b.end - b.start < cfg.minMinutes * 60_000) { patchBlock(b, { status: 'skipped' }); continue; }
+      const repo = { key: b.repoKey, name: b.repoName, git: b.git };
+      const direct = b.override || cfg.links[b.repoKey];
+      let r = resolve(repo, b.override, cfg, direct ? [] : await api.projects(fresh ? undefined : 7 * 86_400_000));
+      if (r.action === 'create') r = { action: 'use', via: 'created', project: await api.createProject(b.repoName) };
+      if (r.action === 'ignore') { patchBlock(b, { status: 'ignored' }); continue; }
+      if (r.action === 'hold') { patchBlock(b, { status: 'held', hold: 'project', suggestions: r.suggestions }); out.held++; continue; }
+      if (['auto', 'created'].includes(r.via)) {
+        link(b.repoKey, { projectId: r.project.id, projectName: r.project.name, auto: true });
+        updateCache((c) => { (c.notices ||= {})[b.repoKey] = `${b.repoName} is now logged to "${r.project.name}" (${r.via === 'created' ? 'new project' : 'matched by name'}). Say "log this repo to another project" to change it.`; });
+      }
+      const body = {
+        start: iso(b.start), end: iso(b.end), description: describe(b, cfg), projectId: r.project.id,
+        billable: r.billable ?? cfg.billable, tagIds: [await api.tagId()], type: 'REGULAR',
+      };
+      try {
+        // A previous run died mid-request: check whether the entry made it before sending it again.
+        let entry = null;
+        if (b.status === 'sending') {
+          entry = (await api.entries(b.start - 60_000, b.end + 60_000, { tagId: body.tagIds[0] }))
+            .find((e) => Date.parse(e.timeInterval.start) === Date.parse(body.start) && e.description.startsWith(`${b.repoName}:`));
+        } else patchBlock(b, { status: 'sending' });
+        entry ||= await api.create(body);
+        patchBlock(b, { status: 'synced', hold: null, entryId: entry.id, projectId: r.project.id, projectName: r.project.name });
+        out.sent++;
+      } catch (e) {
+        if (!(e instanceof ApiError)) throw e;
+        if ([400, 403, 404, 422].includes(e.status)) { patchBlock(b, { status: 'held', hold: 'rejected', error: e.message }); out.held++; continue; }
+        // 0 and 5xx may have gone through, so stay in "sending". The others were definitely refused.
+        if (e.status === 401 || e.status === 429) patchBlock(b, (cur) => (b.status === 'sending' ? cur : { status: 'pending' }));
+        throw e;
+      }
+    }
+  } catch (e) {
+    out.error = e.message; log(`sync: ${e.message}`);
+  } finally {
+    updateCache((c) => { c.lastSync = Date.now(); c.lastError = out.error; });
+    release();
+  }
+  return out;
+}
