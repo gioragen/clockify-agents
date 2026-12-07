@@ -6,39 +6,49 @@ const STATE = {
   name: 'Fix login', ms: 65 * 60_000, running: true, track: null, override: null,
   projects: [{ id: 'k', name: 'Koala Inspector' }, { id: 'f', name: 'Finance' }],
 }
+const ok = (state: object) => ({ value: { exitCode: 0, stdout: JSON.stringify(state), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } as any })
 
-test('the band shows the session and its buttons act through the launcher', async ($, on) => {
+test('a chip that opens into the full row, whose controls act through the launcher', async ($, on) => {
   const runs: string[][] = []
+  const stored: Record<string, unknown> = {}
   on('env.get', () => ({ value: '/home/me' }))
   on('session.id', () => ({ value: 's1' }))
+  on('store.set', (_, e: any) => { stored[e.key] = e.value; return { value: undefined } as any })
   on('process.run', (_, e) => {
     runs.push([...e.argv])
     const action = e.argv.slice(4)
-    const next = action[0] === 'off' ? { ...STATE, on: false } : action[0] === 'project' ? { ...STATE, project: 'Finance' } : STATE
-    return { value: { exitCode: 0, stdout: JSON.stringify(next), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } as any }
+    return ok(action[0] === 'off' ? { ...STATE, on: false } : action[0] === 'project' ? { ...STATE, project: 'Finance' } : STATE)
   })
-  // /clockify-band hides the row, and showing it again refreshes before answering
+  // /clockify-band hides, and showing it again refreshes before answering
   await $.command.run({ command: 'clockify-band' } as any)
   await $.command.run({ command: 'clockify-band' } as any)
-
-  for (const surface of ['desktop', 'terminal'] as const) {
-    const ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props } } as any)
-    expect((await ui.find({ type: 'Text', text: /1h05m/ }))?.text).toBe('1h05m')
-    await ui.unmount()
-  }
   expect(runs[0]).toEqual(['/bin/sh', '/home/me/.clockify-agents/run.sh', 'session', 's1'])
 
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface } as any)
+    expect((await ui.find({ type: 'Button', key: 'open' }))?.props.label).toBe('1h05m Koala Inspector ▸')
+    expect(await ui.find({ type: 'Button', key: 'toggle' })).toBeUndefined()
+    await ui.unmount()
+  }
+
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  await ui.press({ key: 'open' })
+  expect(stored.open).toBe(true)
   await ui.select({ key: 'project', value: 'f' })
-  expect(runs.at(-1)).toEqual(['/bin/sh', '/home/me/.clockify-agents/run.sh', 'session', 's1', 'project', 'f'])
+  expect(runs.at(-1)?.slice(4)).toEqual(['project', 'f'])
   await ui.press({ key: 'toggle' })
   expect(runs.at(-1)?.slice(4)).toEqual(['off'])
-  expect((await ui.find({ type: 'Text', text: /Clockify/ }))?.text).toContain('⏸')
+  await ui.press({ key: 'close' })
+  expect(stored.open).toBe(false)
+  expect((await ui.find({ type: 'Button', key: 'open' }))?.props.label).toBe('Clockify off ▸')
+  await ui.press({ key: 'hide' })
+  expect(stored.hidden).toBe(true)
+  expect(await ui.find({ type: 'Button', key: 'open' })).toBeUndefined()
   await ui.unmount()
 })
 
 test('nothing is drawn before the first answer', async ($, on) => {
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
-  expect(await ui.find({ type: 'Button', key: 'toggle' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'open' })).toBeUndefined()
   await ui.unmount()
 })

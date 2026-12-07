@@ -62,13 +62,19 @@ Tracking is automatic. You can also ask in plain words ("don't log this session"
 
 Stored in `~/.clockify-agents/config.json`.
 
-## Clockify row above the prompt (optional)
+## Clockify chip above the prompt (optional)
 
 ```
 /plugin install clockify-band@gyoza
 ```
 
-A row above the prompt, in the desktop app and the terminal: an **On/Off** button for this session, a **project picker** (sets the project for this session only), the session time and its entry name. It refreshes every 30 seconds and after each turn. `/clockify-band` hides or shows it. It needs the `clockify` plugin set up.
+A small chip above the prompt, in the desktop app and the terminal:
+
+```
+⏱ [1h12m Koala Inspector ▸] [✕]
+```
+
+Click it to open the full row: **On/Off** for this session, a **project picker** (this session only), the entry name, and **◂** to close it again. **✕** hides it; `/clockify-band` brings it back. Open or closed and hidden are remembered across sessions. It refreshes every 30 seconds and after each turn, and needs the `clockify` plugin set up.
 
 ## Status line badge
 

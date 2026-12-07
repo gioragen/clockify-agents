@@ -13,7 +13,7 @@
     {
       "name": "clockify-band",
       "source": "./platforms/claude-code/band",
-      "description": "Desktop/terminal row above the prompt: Clockify on/off, project picker, session time. Needs the clockify plugin."
+      "description": "Clockify chip above the prompt (desktop and terminal): opens into On/Off, project picker and session time. Needs the clockify plugin."
     }
   ]
 }
