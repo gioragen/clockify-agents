@@ -52,7 +52,7 @@ before(async () => {
     send(404, { message: 'not found' });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  store.updateConfig((c) => Object.assign(c, { apiBase: `http://127.0.0.1:${server.address().port}`, workspaceId: 'w', userId: 'u', onNoMatch: 'create', reportDir: path.join(tmp, 'reports'), autoRequestsPerHour: 1000 }));
+  store.updateConfig((c) => Object.assign(c, { apiBase: `http://127.0.0.1:${server.address().port}`, workspaceId: 'w', userId: 'u', onNoMatch: 'create', notify: false, reportDir: path.join(tmp, 'reports'), autoRequestsPerHour: 1000 }));
   store.updateCache((c) => { c.lastReport = '2000-01'; });
   repo = path.join(tmp, 'koala-inspector'); fs.mkdirSync(repo);
   git(repo, 'init', '-q', '-b', 'main'); git(repo, 'config', 'user.email', 'g@x.y'); git(repo, 'config', 'user.name', 'g');
