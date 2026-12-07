@@ -62,6 +62,14 @@ Tracking is automatic. You can also ask in plain words ("don't log this session"
 
 Stored in `~/.clockify-agents/config.json`.
 
+## Clockify row above the prompt (optional)
+
+```
+/plugin install clockify-band@gyoza
+```
+
+A row above the prompt, in the desktop app and the terminal: an **On/Off** button for this session, a **project picker** (sets the project for this session only), the session time and its entry name. It refreshes every 30 seconds and after each turn. `/clockify-band` hides or shows it. It needs the `clockify` plugin set up.
+
 ## Status line badge
 
 ```
@@ -96,6 +104,7 @@ Automatic session tracking needs a platform adapter. Only Claude Code has one to
 core/                  platform-neutral: Clockify API, tracker, project matching, sync, report, setup
 mcp/server.mjs         MCP server (any client)
 platforms/claude-code/ hooks, slash commands, adapter (hook payload → tracker event)
+  band/                the clockify-band plugin: the row above the prompt
 cli/                   run.sh + main.mjs: setup | doctor | sync | report | statusline | mcp | uninstall
 .claude-plugin/        Claude Code plugin and marketplace manifests
 ```

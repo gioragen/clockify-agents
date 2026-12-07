@@ -20,7 +20,8 @@ const dayStart = (s) => (/^\d{4}-\d\d-\d\d$/.test(s) ? `${s}T00:00:00` : s);
 const dayEnd = (s) => (/^\d{4}-\d\d-\d\d$/.test(s) ? `${s}T23:59:59` : s);
 const local = (t) => new Date(t).toLocaleString('sv-SE').slice(0, 16);
 
-function currentSession() {
+function currentSession(id) {
+  if (id) { const x = readJson(sessionFile(id), null); if (!x) throw new Error(`Unknown session ${id}.`); return x; }
   const key = repoInfo(here()).key;
   const open = loadSessions().filter((s) => s.turn && (s.turn.cwd === here() || s.cwd === here() || s.turn.repo.key === key));
   const exact = open.filter((s) => s.cwd === here() || s.turn.cwd === here());
@@ -35,7 +36,7 @@ const logsTo = (r, repo) => (r.action === 'use' ? `${r.project.name} (via ${r.vi
 
 /** What happens to the current session's time, and why. */
 function sessionView(s) {
-  const cfg = loadConfig(); const v = sessionSummary(s, here());
+  const cfg = loadConfig(); const v = sessionSummary(s, s.cwd || here());
   const last = allBlocks().filter((b) => b.sessionId === s.id && !['ignored', 'skipped'].includes(b.status)).at(-1);
   return {
     id: s.id, name: v.name,
@@ -85,9 +86,10 @@ export const tools = {
     schema: obj({
       enabled: bool('Report this session to Clockify'), reset: bool('Forget the on/off choice and follow the autoStart setting again'),
       name: str('Entry name for this session. Empty string goes back to the session name'),
+      session: str('Session id. Default: the running session in this folder'),
     }),
-    async run({ enabled, reset, name }) {
-      const cur = currentSession();
+    async run({ enabled, reset, name, session }) {
+      const cur = currentSession(session);
       const s = locked(() => {
         const x = readJson(sessionFile(cur.id));
         if (reset) delete x.track; else if (enabled !== undefined) x.track = enabled;
@@ -110,6 +112,7 @@ export const tools = {
       repo: str('Another repo key, as shown by status. Default: the current folder'), create: bool('Create the project if it does not exist. Only when the user asked for a new project'),
       billable: bool('Mark this time billable. Only when the user said so'), ignore: bool('Do not log this repo or session'),
       moveThisMonth: bool("Also move this month's already logged entries for the repo"),
+      session: str('Session id. Default: the running session in this folder'),
     }),
     async run(a) {
       if (!a.ignore && !a.project) throw new Error('Give a project, or ignore: true.');
@@ -124,10 +127,11 @@ export const tools = {
         }
         target = { projectId: p.id, projectName: p.name, ...(a.billable !== undefined && { billable: a.billable }) };
       }
-      const key = a.repo || repoInfo(here()).key;
+      const given = a.session ? currentSession(a.session) : null;
+      const key = a.repo || repoInfo(given?.cwd || here()).key;
       let mine;
       if (a.scope === 'session') {
-        const s = currentSession();
+        const s = given || currentSession();
         locked(() => { const x = readJson(sessionFile(s.id)); x.override = target; writeJson(sessionFile(s.id), x); });
         mine = (b) => b.sessionId === s.id;
         for (const b of allBlocks()) if (mine(b) && ['open', 'pending', 'held'].includes(b.status)) patchBlock(b, { override: target });

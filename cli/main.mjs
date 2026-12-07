@@ -11,6 +11,7 @@ const USAGE = `Usage: sh cli/run.sh <command>
   sync                    send finished time now
   report [YYYY-MM]        build a monthly report (default: last month)
   mcp                     run the MCP server on stdio
+  session <id> [action]   one session's state as JSON; actions: on | off | auto | name <text> | project <name|ignore> [--repo]
   statusline              status line with the Clockify badge (reads the status line JSON on stdin)
   uninstall               remove the background job, plugins and saved key`;
 
@@ -23,6 +24,21 @@ try {
     // statusline [platform]: stdin = the platform's status line JSON. Must always print something fast.
     const fs = await import('node:fs');
     process.stdout.write(platform(args[0] || 'claude-code').statusLine(fs.readFileSync(0, 'utf8')));
+  } else if (cmd === 'session') {
+    // session <id> [on|off|auto | name <text> | project <name|id|ignore> [--repo]]  -> JSON, for UIs like the desktop band
+    const [id, action, ...rest] = args;
+    const { tools } = await import('../mcp/server.mjs'); const { sessionSummary, loadSession } = await import('../core/summary.mjs');
+    if (action === 'on' || action === 'off') await tools.track.run({ session: id, enabled: action === 'on' });
+    else if (action === 'auto') await tools.track.run({ session: id, reset: true });
+    else if (action === 'name') await tools.track.run({ session: id, name: rest.join(' ') });
+    else if (action === 'project') {
+      const target = rest.filter((x) => x !== '--repo').join(' ');
+      await tools.choose_project.run({ session: id, scope: rest.includes('--repo') ? 'repo' : 'session', ...(target === 'ignore' ? { ignore: true } : { project: target }) });
+    } else if (action) throw new Error(`Unknown session action ${action}`);
+    const s = loadSession(id); const { loadCache } = await import('../core/store.mjs');
+    let projects = loadCache().projects;
+    if (!projects) try { projects = await (await import('../core/api.mjs')).client().projects(); } catch { projects = []; }
+    console.log(JSON.stringify({ ...sessionSummary(s, s.cwd || process.cwd()), track: s.track ?? null, override: s.override?.projectName || null, projects: projects.filter((p) => !p.archived).map((p) => ({ id: p.id, name: p.name })) }));
   } else if (cmd === 'mcp') {
     const mcp = await import('../mcp/server.mjs'); mcp.usePlatforms(platforms); mcp.serve();
   } else if (cmd === 'tick') {

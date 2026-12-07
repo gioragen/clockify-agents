@@ -1,8 +1,19 @@
 {
   "name": "gyoza",
   "description": "Gyoza.Dev plugins",
-  "owner": { "name": "Gyoza.Dev" },
+  "owner": {
+    "name": "Gyoza.Dev"
+  },
   "plugins": [
-    { "name": "clockify", "source": "./", "description": "Agent time tracking in Clockify" }
+    {
+      "name": "clockify",
+      "source": "./",
+      "description": "Agent time tracking in Clockify"
+    },
+    {
+      "name": "clockify-band",
+      "source": "./platforms/claude-code/band",
+      "description": "Desktop/terminal row above the prompt: Clockify on/off, project picker, session time. Needs the clockify plugin."
+    }
   ]
 }

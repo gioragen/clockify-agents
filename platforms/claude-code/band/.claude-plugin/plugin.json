@@ -1,0 +1,11 @@
+{
+  "name": "clockify-band",
+  "version": "0.1.0",
+  "description": "Clockify row above the prompt: report this session on or off, pick its project, see its time",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "Gyoza.Dev"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/gioragen/clockify-agents"
+}

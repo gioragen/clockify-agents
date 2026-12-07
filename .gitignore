@@ -2,3 +2,4 @@ node_modules/
 .DS_Store
 *.tmp
 *.lock
+platforms/claude-code/band/.claude-plugin/types/
