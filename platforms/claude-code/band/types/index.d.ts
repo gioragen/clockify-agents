@@ -11,6 +11,7 @@ export type Clock = {
   running: boolean
   track: boolean | null
   override: string | null
+  repoProject: string | null
   projects: { id: string; name: string }[]
 }
 

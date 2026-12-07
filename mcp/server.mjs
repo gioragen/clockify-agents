@@ -41,7 +41,7 @@ function sessionView(s) {
   return {
     id: s.id, name: v.name,
     reporting: v.on ? 'on' : 'off',
-    because: v.why === 'session' ? 'set for this session' : `autoStart is "${cfg.autoStart}"${v.action === 'hold' ? ' and the repo has no project' : ''}`,
+    because: v.why === 'session' ? 'set for this session' : `autoStart is "${cfg.autoStart}"${v.action !== 'use' ? ' and no project is assigned' : ''}`,
     project: v.project ? `${v.project} (via ${v.via})` : { ignore: 'not tracked', create: `new project "${v.repo}" on first sync`, hold: 'no project chosen yet' }[v.action],
     entryName: last ? describe(last, cfg) : v.name || `${v.repo}: …`,
     time: hm(v.ms),
@@ -218,8 +218,8 @@ export const tools = {
         type: 'object', additionalProperties: false, description: 'Settings to change',
         properties: {
           onNoMatch: { type: 'string', enum: ['hold', 'create', 'default'], description: 'When no project matches a repo: hold the time, create a project, or use defaultProject' },
-          autoStart: { type: 'string', enum: ['linked', 'always', 'never'], description: 'Which sessions report by default: linked = repos with a project, always, or never (turn on per session)' },
-          autoLink: bool('Link a repo to a project with a clearly matching name'),
+          autoStart: { type: 'string', enum: ['linked', 'always', 'never'], description: 'Which sessions report by default: linked = only when a project is assigned (repo link or session choice), always, or never' },
+          autoLink: bool('Link a repo to a project with a clearly matching name, without asking. Off by default'),
           idleMinutes: { type: 'number', description: 'Auto-end: an entry ends after this many minutes with no agent work; shorter pauses stay inside it' },
           countWaits: bool('Count time waiting for the person, unless longer than idleMinutes'),
           endOnSessionClose: bool('Auto-end: closing or archiving a session ends its entry at once'),
@@ -264,7 +264,7 @@ async function reply({ method, params = {} }) {
   if (method === 'initialize') {
     return {
       protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[0], capabilities: { tools: {} },
-      serverInfo: { name: 'clockify', version: '1.3.0' }, instructions: 'Clockify time tracking for agent sessions. Sessions are logged automatically; use these tools to turn reporting on or off for a session, choose projects, rename entries, change settings and build reports.',
+      serverInfo: { name: 'clockify', version: '1.4.0' }, instructions: 'Clockify time tracking for agent sessions. Sessions are logged automatically; use these tools to turn reporting on or off for a session, choose projects, rename entries, change settings and build reports.',
     };
   }
   if (method === 'ping') return {};

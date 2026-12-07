@@ -11,7 +11,8 @@ const USAGE = `Usage: sh cli/run.sh <command>
   sync                    send finished time now
   report [YYYY-MM]        build a monthly report (default: last month)
   mcp                     run the MCP server on stdio
-  session <id> [action]   one session's state as JSON; actions: on | off | auto | name <text> | project <name|ignore> [--repo]
+  session <id> [action]   one session's state as JSON; actions: on | off | auto | name <text> |
+                          project <name|none|ignore> [--repo|--session] (first pick links the repo)
   statusline              status line with the Clockify badge (reads the status line JSON on stdin)
   uninstall               remove the background job, plugins and saved key`;
 
@@ -32,13 +33,27 @@ try {
     else if (action === 'auto') await tools.track.run({ session: id, reset: true });
     else if (action === 'name') await tools.track.run({ session: id, name: rest.join(' ') });
     else if (action === 'project') {
-      const target = rest.filter((x) => x !== '--repo').join(' ');
-      await tools.choose_project.run({ session: id, scope: rest.includes('--repo') ? 'repo' : 'session', ...(target === 'ignore' ? { ignore: true } : { project: target }) });
+      // project <name|id>: the repo's first project becomes its default; once it has one, a pick is this session's.
+      // project none: no project for this session, so it is not reported. --repo / --session force the scope.
+      const target = rest.filter((x) => !x.startsWith('--')).join(' ');
+      const { loadConfig, locked, readJson, sessionFile, writeJson } = await import('../core/store.mjs');
+      const { repoInfo } = await import('../core/repo.mjs');
+      if (target === 'none') {
+        locked(() => { const x = readJson(sessionFile(id)); delete x.override; writeJson(sessionFile(id), x); });
+        await tools.track.run({ session: id, enabled: false });
+      } else {
+        const s = loadSession(id); const linked = loadConfig().links[repoInfo(s.cwd || process.cwd()).key];
+        const scope = rest.includes('--repo') ? 'repo' : rest.includes('--session') ? 'session' : linked && !linked.ignore ? 'session' : 'repo';
+        await tools.choose_project.run({ session: id, scope, ...(target === 'ignore' ? { ignore: true } : { project: target }) });
+        await tools.track.run({ session: id, reset: true }); // a project was chosen: follow it
+      }
     } else if (action) throw new Error(`Unknown session action ${action}`);
     const s = loadSession(id); const { loadCache } = await import('../core/store.mjs');
     let projects = loadCache().projects;
     if (!projects) try { projects = await (await import('../core/api.mjs')).client().projects(); } catch { projects = []; }
-    console.log(JSON.stringify({ ...sessionSummary(s, s.cwd || process.cwd()), track: s.track ?? null, override: s.override?.projectName || null, projects: projects.filter((p) => !p.archived).map((p) => ({ id: p.id, name: p.name })) }));
+    const { loadConfig: cfgNow } = await import('../core/store.mjs'); const { repoInfo: repoOf } = await import('../core/repo.mjs');
+    const repoLink = cfgNow().links[repoOf(s.cwd || process.cwd()).key];
+    console.log(JSON.stringify({ ...sessionSummary(s, s.cwd || process.cwd()), track: s.track ?? null, repoProject: repoLink && !repoLink.ignore ? repoLink.projectName : null, override: s.override?.projectName || null, projects: projects.filter((p) => !p.archived).map((p) => ({ id: p.id, name: p.name })) }));
   } else if (cmd === 'mcp') {
     const mcp = await import('../mcp/server.mjs'); mcp.usePlatforms(platforms); mcp.serve();
   } else if (cmd === 'tick') {

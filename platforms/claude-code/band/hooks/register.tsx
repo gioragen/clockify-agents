@@ -3,7 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Clock } from '../types'
 
-// Clockify above the prompt: a small chip (`⏱ 1h12m Koala ▸`) that opens into the full row
+// Clockify above the prompt: a small chip (`◔ 1h12m Koala ▸`) that opens into the full row
 // (On/Off, project picker, entry name) and closes again; ✕ hides it. Open and hidden are remembered
 // across sessions. All state and every change go through the clockify-agents launcher:
 // ~/.clockify-agents/run.sh session <id> [action...], which prints the session's state as JSON.
@@ -16,20 +16,22 @@ const hm = (ms: number) => `${Math.floor(ms / 3_600_000)}h${String(Math.floor((m
 
 /** The chip's words: time and project when reported, or why not. */
 function chipLabel(c: Clock) {
-  if (!c.on) return 'Clockify off ▸'
-  return `${hm(c.ms)} ${c.project ?? (c.action === 'hold' ? 'no project' : c.repo)} ▸`
+  if (c.on) return `${hm(c.ms)} ${c.project ?? c.repo} ▸`
+  return c.project ? `Off · ${c.project} ▸` : 'No project ▸'
 }
 
-/** The picker's options: every project, then "do not log". A placeholder first when none applies. */
+/** A clock-ring mark in Clockify's blue (grey when the session is not reported). Terminal has no SVG. */
+function mark(on: boolean) {
+  const color = on ? '#03A9F4' : '#9AA0A6'
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M11.7 4.3A5.2 5.2 0 1 0 11.7 11.7" fill="none" stroke="${color}" stroke-width="2.4" stroke-linecap="round"/><circle cx="8" cy="8" r="1.9" fill="${color}"/></svg>`
+}
+
+/** The picker's options: None, then every project. None means this session is not reported. */
 function projectOptions(c: Clock) {
   const current = c.projects.find(p => p.name === c.project)
   return {
-    value: current?.id ?? '',
-    options: [
-      ...(current ? [] : [{ value: '', label: c.action === 'ignore' ? 'repo ignored' : 'no project' }]),
-      ...c.projects.map(p => ({ value: p.id, label: p.name })),
-      { value: 'ignore', label: 'Do not log this session' },
-    ],
+    value: current?.id ?? 'none',
+    options: [{ value: 'none', label: 'None' }, ...c.projects.map(p => ({ value: p.id, label: p.name }))],
   }
 }
 
@@ -106,7 +108,8 @@ export const register: Register = on => {
     const c = await read($, clock)
     const err = await read($, error)
     const open = await read($, isOpen)
-    const { Box, Button, Select, Text } = $.ui.resolve(e)
+    const els = $.ui.resolve(e)
+    const { Box, Button, Select, Text } = els
 
     if (!c) {
       if (!err) return next(e)
@@ -127,11 +130,9 @@ export const register: Register = on => {
         }}
       />
     )
-    const icon = (
-      <Text color={c.on ? (c.action === 'hold' ? 'yellow' : c.running ? 'green' : undefined) : undefined} dimColor={!c.on}>
-        {c.on ? '⏱' : '⏸'}
-      </Text>
-    )
+    const icon = e.surface !== 'terminal' && 'Svg' in els
+      ? <els.Svg source={mark(c.on)} alt={c.on ? 'Clockify: reporting' : 'Clockify: not reported'} width={14} height={14} />
+      : <Text color={c.on ? 'cyan' : undefined} dimColor={!c.on}>◔</Text>
 
     if (!open) {
       return (
@@ -153,11 +154,10 @@ export const register: Register = on => {
           label="Project"
           options={pick.options}
           value={pick.value}
-          onSelect={value => { if (value) void refresh($, ['project', value]) }}
+          onSelect={value => void refresh($, ['project', value])}
         />
         {c.on && <Text>{hm(c.ms)}</Text>}
         {c.name && <Text dimColor>{c.name}</Text>}
-        {c.on && c.action === 'hold' && <Text color="yellow">pick a project</Text>}
         <Button key="close" label="◂" onPress={() => void setOpen($, false)} />
         {hide}
       </Box>

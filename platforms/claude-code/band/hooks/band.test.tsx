@@ -28,6 +28,8 @@ test('a chip that opens into the full row, whose controls act through the launch
     const ui = await $.ui.mount({ ...BAND, surface } as any)
     expect((await ui.find({ type: 'Button', key: 'open' }))?.props.label).toBe('1h05m Koala Inspector ▸')
     expect(await ui.find({ type: 'Button', key: 'toggle' })).toBeUndefined()
+    if (surface === 'desktop') expect((await ui.find({ type: 'Svg' }))?.props.alt).toBe('Clockify: reporting')
+    else expect((await ui.find({ type: 'Text', text: /◔/ }))?.text).toBe('◔')
     await ui.unmount()
   }
 
@@ -36,11 +38,13 @@ test('a chip that opens into the full row, whose controls act through the launch
   expect(stored.open).toBe(true)
   await ui.select({ key: 'project', value: 'f' })
   expect(runs.at(-1)?.slice(4)).toEqual(['project', 'f'])
+  await ui.select({ key: 'project', value: 'none' })
+  expect(runs.at(-1)?.slice(4)).toEqual(['project', 'none'])
   await ui.press({ key: 'toggle' })
   expect(runs.at(-1)?.slice(4)).toEqual(['off'])
   await ui.press({ key: 'close' })
   expect(stored.open).toBe(false)
-  expect((await ui.find({ type: 'Button', key: 'open' }))?.props.label).toBe('Clockify off ▸')
+  expect((await ui.find({ type: 'Button', key: 'open' }))?.props.label).toBe('Off · Koala Inspector ▸')
   await ui.press({ key: 'hide' })
   expect(stored.hidden).toBe(true)
   expect(await ui.find({ type: 'Button', key: 'open' })).toBeUndefined()

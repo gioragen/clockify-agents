@@ -13,8 +13,8 @@ export const DEFAULTS = {
   defaultProjectId: null,   // used when onNoMatch = default
   billable: false,          // can be overridden per link
   tag: 'claude-code',
-  autoStart: 'linked',      // linked: report sessions in repos that have a project | always | never (use /clockify:track on)
-  autoLink: true,           // link a repo to a project with a clearly matching name
+  autoStart: 'linked',      // linked: report only sessions with a project assigned (repo link or session choice) | always | never
+  autoLink: false,          // link a repo to a project with a clearly matching name, without asking
   idleMinutes: 30,          // auto-end: an entry ends after this long with no agent work; shorter pauses stay inside it
   countWaits: true,         // time waiting for your approval or answer counts, unless longer than idleMinutes
   endOnSessionClose: true,  // auto-end: closing or archiving a session ends its entry at once

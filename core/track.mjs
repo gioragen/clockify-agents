@@ -43,12 +43,13 @@ export function segments(start, end, times, waits, maxSilent, keepWait = 0) {
 
 /**
  * Whether a session's time is reported to Clockify: its own toggle if set,
- * otherwise the autoStart setting: linked (on unless the repo has no project yet), always, or never.
+ * otherwise the autoStart setting: linked (on only when a project is assigned), always, or never.
  */
 export function tracking(s, repo, cfg = loadConfig(), projects = loadCache().projects || []) {
   const r = resolve(repo, s?.override || null, cfg, projects);
   if (typeof s?.track === 'boolean') return { on: s.track, why: 'session', r };
-  const on = { always: true, never: false }[cfg.autoStart] ?? r.action !== 'hold';
+  // linked: only when a project is actually assigned (this session, the repo's link, or a rule). No guessing.
+  const on = { always: true, never: false }[cfg.autoStart] ?? r.action === 'use';
   return { on, why: `autoStart ${cfg.autoStart}`, r };
 }
 

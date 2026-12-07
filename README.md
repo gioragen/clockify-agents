@@ -48,8 +48,8 @@ Tracking is automatic. You can also ask in plain words ("don't log this session"
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `autoStart` | `linked` | Which sessions are reported: `linked` (repo has a project), `always`, `never` |
-| `autoLink` | `true` | Link a repo to a project with a clearly matching name (`aitoday` → "AI Today") |
+| `autoStart` | `linked` | Which sessions are reported: `linked` (only when a project is assigned to the repo or session), `always`, `never` |
+| `autoLink` | `false` | Link a repo to a project with a clearly matching name (`aitoday` → "AI Today") without asking |
 | `onNoMatch` | `hold` | Repo matches no project: `hold` and ask, `create` one, or use `defaultProject` |
 | `idleMinutes` | `30` | Auto-end: an entry ends after this long with no agent work; shorter pauses stay in it |
 | `endOnSessionClose` | `true` | Auto-end: closing or archiving a session ends its entry at once |
@@ -71,10 +71,12 @@ Stored in `~/.clockify-agents/config.json`.
 A small chip above the prompt, in the desktop app and the terminal:
 
 ```
-⏱ [1h12m Koala Inspector ▸] [✕]
+◔ [1h12m Koala Inspector ▸] [✕]        ◔ [No project ▸] [✕]
 ```
 
-Click it to open the full row: **On/Off** for this session, a **project picker** (this session only), the entry name, and **◂** to close it again. **✕** hides it; `/clockify-band` brings it back. Open or closed and hidden are remembered across sessions. It refreshes every 30 seconds and after each turn, and needs the `clockify` plugin set up.
+The mark is blue while the session is reported, grey when not. Click the chip to open the full row: **On/Off**, the **project picker**, the entry name, and **◂** to close it again.
+
+The picker starts at **None**: nothing is logged until a project is assigned. The first project you pick for a repo becomes its default, so later sessions there start on their own; after that a pick changes only the current session. **None** stops reporting this session. **✕** hides it; `/clockify-band` brings it back. Open or closed and hidden are remembered across sessions. It refreshes every 30 seconds and after each turn, and needs the `clockify` plugin set up.
 
 ## Status line badge
 
@@ -86,7 +88,7 @@ Green while the agent works. `⏸ Clockify off` when the session is not reported
 
 ## How it works
 
-- **Start:** your first prompt in a session, if it is reported.
+- **Start:** your first prompt in a session, if it is reported. With the default `autoStart: linked`, nothing starts until a project is assigned.
 - **End:** `idleMinutes` with no agent work, or the session closing. The end is the last real activity. Background agents count as work.
 - **Project:** session choice → repo link → your rules → name match → `onNoMatch`. Repo links are keyed by git remote, so all worktrees share one.
 - **Name:** the session name. Renaming the session renames the entry, unless you edited it in Clockify.

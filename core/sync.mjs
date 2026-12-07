@@ -37,7 +37,7 @@ export async function sync({ auto = true, retryRejected = false } = {}) {
       if (r.action === 'create') r = { action: 'use', via: 'created', project: await api.createProject(b.repoName) };
       if (r.action === 'ignore') { patchBlock(b, { status: 'ignored' }); continue; }
       if (r.action === 'hold' && b.status !== 'held') {
-        // Fresh project list shows the repo has no project: under autoStart "linked" the session is not reported.
+        // No project assigned: under autoStart "linked" the session is not reported.
         const s = readJson(sessionFile(b.sessionId), null) || {};
         if (!tracking({ ...s, override: b.override || s.override }, repo, cfg, projects).on) { patchBlock(b, { off: true }); continue; }
       }

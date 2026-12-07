@@ -52,7 +52,7 @@ before(async () => {
     send(404, { message: 'not found' });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  store.updateConfig((c) => Object.assign(c, { apiBase: `http://127.0.0.1:${server.address().port}`, workspaceId: 'w', userId: 'u', onNoMatch: 'create', notify: false, reportDir: path.join(tmp, 'reports'), autoRequestsPerHour: 1000 }));
+  store.updateConfig((c) => Object.assign(c, { apiBase: `http://127.0.0.1:${server.address().port}`, workspaceId: 'w', userId: 'u', onNoMatch: 'create', autoStart: 'always', autoLink: true, notify: false, reportDir: path.join(tmp, 'reports'), autoRequestsPerHour: 1000 }));
   store.updateCache((c) => { c.lastReport = '2000-01'; });
   repo = path.join(tmp, 'koala-inspector'); fs.mkdirSync(repo);
   git(repo, 'init', '-q', '-b', 'main'); git(repo, 'config', 'user.email', 'g@x.y'); git(repo, 'config', 'user.name', 'g');
@@ -77,7 +77,7 @@ test('worktrees share their repo key', () => {
 
 test('matching: confident names link, vague ones ask, unknown ones create', () => {
   const P = (...n) => n.map((name, i) => ({ id: `x${i}`, name, clientName: '' })); const R = (name, owner = 'me') => ({ name, key: `github.com/${owner}/${name}`, git: true });
-  const cfg = { ...store.DEFAULTS, onNoMatch: 'create' };
+  const cfg = { ...store.DEFAULTS, onNoMatch: 'create', autoLink: true };
   assert.equal(score(R('aitoday'), { name: 'AI Today' }), 1);
   assert.equal(resolve(R('koala-inspector-dev'), null, cfg, P('Koala Inspector', 'Other')).project.name, 'Koala Inspector');
   assert.equal(resolve(R('web', 'acme'), null, cfg, P('Acme')).project.name, 'Acme');
@@ -174,7 +174,7 @@ test('short blocks are skipped; commits become the description', async () => {
 test('tools: choose, hold and release, move, edit keeps other fields, delete', async () => {
   process.env.CLAUDE_PROJECT_DIR = repo; db.projects.push({ id: 'pf', name: 'Finance', clientName: 'Acme' });
   const fin = path.join(tmp, 'finance-agent'); fs.mkdirSync(fin); git(fin, 'init', '-q'); store.updateCache((c) => { c.projectsAt = 0; });
-  quick('fin', fin, 60); await sync(); assert.deepEqual([of('fin')[0].status, of('fin')[0].off], ['pending', true], 'no project yet: not reported');
+  quick('fin', fin, 60); await sync(); assert.equal(of('fin')[0].status, 'held', 'autoStart always: reported, waits for a project');
   process.env.CLAUDE_PROJECT_DIR = fin; const r = await tools.choose_project.run({ project: 'finance', billable: true });
   assert.equal(r.sync.sent, 1); const e = db.entries.at(-1); assert.deepEqual([e.projectId, e.billable], ['pf', true]);
   await assert.rejects(tools.choose_project.run({ project: 'Nope' }), /No active/);
@@ -192,6 +192,7 @@ test('tools: choose, hold and release, move, edit keeps other fields, delete', a
 });
 
 test('toggle: off without a project, on reports the whole session; entries take the session name and follow renames', async () => {
+  await tools.configure.run({ set: { autoStart: 'linked' } });
   const scratch = path.join(tmp, 'scratch'); fs.mkdirSync(scratch); process.env.CLAUDE_PROJECT_DIR = scratch;
   const t = Date.now() - 40 * M;
   handle('UserPromptSubmit', ev('tog', scratch, { session_title: 'Fix login' }), t); handle('Stop', ev('tog', scratch), t + 5 * M);
@@ -209,6 +210,7 @@ test('toggle: off without a project, on reports the whole session; entries take 
   const n = db.entries.length; await tools.track.run({ enabled: false });
   handle('Stop', ev('tog', scratch), Date.now() + 3 * M); handle('SessionEnd', ev('tog', scratch), Date.now() + 3 * M); await sync();
   assert.equal(db.entries.length, n, 'off: nothing sent');
+  await tools.configure.run({ set: { autoStart: 'always' } });
 });
 
 test('settings: autoStart, autoLink, endOnSessionClose, countWaits', async () => {
@@ -217,7 +219,9 @@ test('settings: autoStart, autoLink, endOnSessionClose, countWaits', async () =>
   const loose = path.join(tmp, 'loose'); fs.mkdirSync(loose);
   await set({ autoStart: 'always' }); quick('always', loose, 28); assert.equal(of('always')[0].off, false);
   await sync(); assert.equal(of('always')[0].status, 'held', 'always: reported, waits for a project');
-  await set({ autoStart: 'linked' });
+  await set({ autoStart: 'linked' }); quick('linked', repo, 27); assert.equal(of('linked')[0].off, false, 'linked: the repo has its project');
+  quick('nolink', loose, 26); assert.equal(of('nolink')[0].off, true, 'linked: no project, never auto-started');
+  await set({ autoStart: 'always' });
   const P = [{ id: 'k', name: 'Koala Inspector', clientName: '' }]; const R = { name: 'koala-inspector', key: 'github.com/x/koala-inspector', git: true };
   assert.equal(resolve(R, null, store.loadConfig(), P).action, 'use');
   await set({ autoLink: false }); assert.deepEqual(resolve(R, null, store.loadConfig(), P), { action: 'hold', suggestions: ['Koala Inspector'] }); await set({ autoLink: true });
