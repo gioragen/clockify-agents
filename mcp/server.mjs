@@ -264,7 +264,7 @@ async function reply({ method, params = {} }) {
   if (method === 'initialize') {
     return {
       protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[0], capabilities: { tools: {} },
-      serverInfo: { name: 'clockify', version: '1.2.0' }, instructions: 'Clockify time tracking for agent sessions. Sessions are logged automatically; use these tools to turn reporting on or off for a session, choose projects, rename entries, change settings and build reports.',
+      serverInfo: { name: 'clockify', version: '1.3.0' }, instructions: 'Clockify time tracking for agent sessions. Sessions are logged automatically; use these tools to turn reporting on or off for a session, choose projects, rename entries, change settings and build reports.',
     };
   }
   if (method === 'ping') return {};
