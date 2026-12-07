@@ -1,14 +1,28 @@
 {
   "name": "clockify",
   "displayName": "Clockify for agents",
-  "version": "1.0.0",
-  "description": "Logs Claude Code agent work to Clockify, picks the project automatically and writes a monthly report.",
-  "author": { "name": "Gyoza.Dev" },
+  "version": "1.1.0",
+  "description": "Logs Claude Code sessions to Clockify: per-session on/off, project per repo or session, entries named after the session, monthly report.",
+  "author": {
+    "name": "Gyoza.Dev"
+  },
   "license": "MIT",
   "mcpServers": {
     "clockify": {
       "command": "/bin/sh",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/run.sh", "mcp"]
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/cli/run.sh",
+        "mcp"
+      ]
     }
+  },
+  "homepage": "https://github.com/gioragen/clockify-agents",
+  "repository": "https://github.com/gioragen/clockify-agents",
+  "hooks": "./platforms/claude-code/hooks.json",
+  "skills": "./platforms/claude-code/skills/",
+  "network": {
+    "hosts": [
+      "*.clockify.me"
+    ]
   }
 }

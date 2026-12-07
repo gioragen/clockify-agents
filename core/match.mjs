@@ -35,7 +35,7 @@ export function resolve(repo, override, cfg, projects) {
 
   const ranked = projects.filter((p) => !p.archived).map((p) => ({ p, s: score(repo, p) })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s);
   const [best, next] = ranked;
-  if (best?.s >= 0.75 && !(next && best.s - next.s < 0.05)) return { action: 'use', project: { id: best.p.id, name: best.p.name }, via: 'auto' };
+  if (cfg.autoLink !== false && best?.s >= 0.75 && !(next && best.s - next.s < 0.05)) return { action: 'use', project: { id: best.p.id, name: best.p.name }, via: 'auto' };
   const suggestions = ranked.slice(0, 4).map((x) => x.p.name);
   // Similar names exist, so guessing or creating a near-duplicate would be wrong: ask.
   if (suggestions.length) return { action: 'hold', suggestions };

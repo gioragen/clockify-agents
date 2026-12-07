@@ -1,13 +1,19 @@
-// MCP server over stdio. No dependencies: the protocol subset Claude Code needs is small.
+// MCP server over stdio. Works with any MCP client; no dependencies, the protocol subset needed is small.
+// Platform adapters (platforms/) only tell it which folder and session a call comes from.
 import readline from 'node:readline';
-import { client, iso, link } from './api.mjs';
-import { allBlocks, DEFAULTS, loadBlocks, loadCache, loadConfig, loadSessions, locked, monthOf, patchBlock, prevMonth, readJson, sessionFile, updateConfig, writeJson } from './store.mjs';
-import { findProject, resolve } from './match.mjs';
-import { repoInfo } from './repo.mjs';
-import { sync } from './sync.mjs';
-import { buildReport, hm, markdown, saveReport } from './report.mjs';
+import { client, iso, link } from '../core/api.mjs';
+import { allBlocks, DEFAULTS, loadBlocks, loadCache, loadConfig, loadSessions, locked, monthOf, patchBlock, prevMonth, readJson, sessionFile, updateConfig, writeJson } from '../core/store.mjs';
+import { findProject, resolve } from '../core/match.mjs';
+import { repoInfo } from '../core/repo.mjs';
+import { describe, sync } from '../core/sync.mjs';
+import { refreshOff, retitle, tracking } from '../core/track.mjs';
+import { buildReport, hm, markdown, saveReport } from '../core/report.mjs';
 
-const here = () => process.env.CLAUDE_PROJECT_DIR || process.cwd();
+let platforms = [];
+/** The adapters whose context (folder, session id) calls are resolved with. */
+export const usePlatforms = (list) => { platforms = list; };
+const ctx = () => Object.assign({}, ...platforms.map((p) => p.context?.() || {}).reverse());
+const here = () => process.env.CLOCKIFY_PROJECT_DIR || ctx().projectDir || process.cwd();
 const when = (s, name) => { const t = Date.parse(s); if (Number.isNaN(t)) throw new Error(`${name} is not a valid date/time: ${s}`); return t; };
 const dayStart = (s) => (/^\d{4}-\d\d-\d\d$/.test(s) ? `${s}T00:00:00` : s);
 const dayEnd = (s) => (/^\d{4}-\d\d-\d\d$/.test(s) ? `${s}T23:59:59` : s);
@@ -18,9 +24,27 @@ function currentSession() {
   const open = loadSessions().filter((s) => s.turn && (s.turn.cwd === here() || s.cwd === here() || s.turn.repo.key === key));
   const exact = open.filter((s) => s.cwd === here() || s.turn.cwd === here());
   const pick = exact.length ? exact : open;
-  const s = pick.length === 1 ? pick[0] : pick.find((x) => x.id === process.env.CLAUDE_CODE_SESSION_ID);
+  const s = pick.length === 1 ? pick[0] : pick.find((x) => x.id === ctx().sessionId);
   if (!s) throw new Error('Cannot tell which running session this is. Use scope "repo".');
   return s;
+}
+
+const logsTo = (r, repo) => (r.action === 'use' ? `${r.project.name} (via ${r.via})`
+  : { ignore: 'not tracked', create: `new project "${repo.name}" on first sync`, hold: 'no project chosen yet' }[r.action]);
+
+/** What happens to the current session's time, and why. */
+function sessionView(s) {
+  const cfg = loadConfig(); const repo = repoInfo(s.turn?.cwd || s.cwd || here());
+  const t = tracking(s, repo, cfg);
+  const mine = allBlocks().filter((b) => b.sessionId === s.id && !['ignored', 'skipped'].includes(b.status));
+  return {
+    id: s.id, name: s.name || s.title || null,
+    reporting: t.on ? 'on' : 'off',
+    because: t.why === 'session' ? 'set for this session' : `autoStart is "${cfg.autoStart}"${t.r.action === 'hold' ? ' and the repo has no project' : ''}`,
+    project: logsTo(t.r, repo),
+    entryName: mine.length ? describe(mine.at(-1), cfg) : s.name || s.title || `${repo.name}: …`,
+    time: hm(mine.reduce((n, b) => n + b.end - b.start, 0)),
+  };
 }
 
 const str = (description) => ({ type: 'string', description });
@@ -28,7 +52,8 @@ const bool = (description) => ({ type: 'boolean', description });
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const SETTINGS = {
   onNoMatch: (v) => ['hold', 'create', 'default'].includes(v), defaultProject: (v) => typeof v === 'string', billable: (v) => typeof v === 'boolean',
-  mergeGapMinutes: (v) => v >= 0 && v <= 120, minMinutes: (v) => v >= 0 && v <= 60, maxSilentMinutes: (v) => v >= 10 && v <= 600,
+  autoStart: (v) => ['linked', 'always', 'never'].includes(v), autoLink: (v) => typeof v === 'boolean', countWaits: (v) => typeof v === 'boolean',
+  endOnSessionClose: (v) => typeof v === 'boolean', idleMinutes: (v) => v >= 1 && v <= 240, minMinutes: (v) => v >= 0 && v <= 60, maxSilentMinutes: (v) => v >= 10 && v <= 600,
   describe: (v) => Array.isArray(v) && v.length && v.every((x) => ['commits', 'title', 'branch'].includes(x)), autoRequestsPerHour: (v) => v >= 5 && v <= 5000,
   reportDir: (v) => typeof v === 'string' && /^[~/]/.test(v), reportHour: (v) => Number.isInteger(v) && v >= 0 && v <= 23, notify: (v) => typeof v === 'boolean',
 };
@@ -41,16 +66,37 @@ export const tools = {
       const cfg = loadConfig(); const cache = loadCache(); const repo = repoInfo(here());
       const r = resolve(repo, null, cfg, cache.projects || []);
       const midnight = new Date().setHours(0, 0, 0, 0);
-      const blocks = allBlocks(); const today = blocks.filter((b) => b.end >= midnight && !['ignored', 'skipped'].includes(b.status));
+      const blocks = allBlocks().filter((b) => !b.off); const today = blocks.filter((b) => b.end >= midnight && !['ignored', 'skipped'].includes(b.status));
       const held = blocks.filter((b) => b.status === 'held');
+      let session; try { session = sessionView(currentSession()); } catch {}
       return {
-        folder: repo.key,
-        logsTo: r.action === 'use' ? `${r.project.name} (${r.via})` : { ignore: 'not tracked', create: `new project "${repo.name}" on first sync`, hold: 'no project chosen yet' }[r.action],
+        folder: repo.key, session,
+        repoLogsTo: logsTo(r, repo),
         suggestions: r.suggestions, trackedToday: hm(today.reduce((n, b) => n + b.end - Math.max(b.start, midnight), 0)),
         waitingToSync: blocks.filter((b) => ['open', 'pending', 'sending'].includes(b.status)).length,
         held: held.map((b) => ({ repo: b.repoName, start: local(b.start), duration: hm(b.end - b.start), reason: b.hold === 'project' ? 'needs a project' : b.error })),
         lastSync: cache.lastSync && local(cache.lastSync), lastError: cache.lastError || null, lastMonthlyReport: cache.lastReport,
       };
+    },
+  },
+  track: {
+    description: 'Turn Clockify reporting on or off for the current session, or set its entry name (default: the session name). '
+      + "On also reports the session's earlier unsent time; off holds it back. Call with no arguments to see the session's state.",
+    schema: obj({
+      enabled: bool('Report this session to Clockify'), reset: bool('Forget the on/off choice and follow the autoStart setting again'),
+      name: str('Entry name for this session. Empty string goes back to the session name'),
+    }),
+    async run({ enabled, reset, name }) {
+      const cur = currentSession();
+      const s = locked(() => {
+        const x = readJson(sessionFile(cur.id));
+        if (reset) delete x.track; else if (enabled !== undefined) x.track = enabled;
+        if (name !== undefined) x.name = name.trim() || null;
+        writeJson(sessionFile(cur.id), x); return x;
+      });
+      if (enabled !== undefined || reset) refreshOff((b) => b.sessionId === s.id);
+      if (name !== undefined) retitle(s.id, s.name || s.title || '');
+      return sessionView(s);
     },
   },
   list_projects: {
@@ -86,6 +132,7 @@ export const tools = {
         mine = (b) => b.sessionId === s.id;
         for (const b of allBlocks()) if (mine(b) && ['open', 'pending', 'held'].includes(b.status)) patchBlock(b, { override: target });
       } else { link(key, target); mine = (b) => b.repoKey === key; }
+      refreshOff(mine); // a repo that just got a project starts reporting (autoStart "linked")
       for (const b of allBlocks()) if (mine(b) && b.status === 'held') patchBlock(b, { status: 'pending', hold: null });
       const out = { scope: a.scope || 'repo', logsTo: a.ignore ? 'not tracked' : target.projectName };
       if (a.moveThisMonth && !a.ignore) {
@@ -167,7 +214,12 @@ export const tools = {
         type: 'object', additionalProperties: false, description: 'Settings to change',
         properties: {
           onNoMatch: { type: 'string', enum: ['hold', 'create', 'default'], description: 'When no project matches a repo: hold the time, create a project, or use defaultProject' },
-          defaultProject: str('Project name or id'), billable: bool('Default billable flag'), mergeGapMinutes: { type: 'number', description: 'Pauses up to this long stay in one entry' },
+          autoStart: { type: 'string', enum: ['linked', 'always', 'never'], description: 'Which sessions report by default: linked = repos with a project, always, or never (turn on per session)' },
+          autoLink: bool('Link a repo to a project with a clearly matching name'),
+          idleMinutes: { type: 'number', description: 'Auto-end: an entry ends after this many minutes with no agent work; shorter pauses stay inside it' },
+          countWaits: bool('Count time waiting for the person, unless longer than idleMinutes'),
+          endOnSessionClose: bool('Auto-end: closing or archiving a session ends its entry at once'),
+          defaultProject: str('Project name or id'), billable: bool('Default billable flag'),
           minMinutes: { type: 'number', description: 'Shorter blocks are not logged' }, maxSilentMinutes: { type: 'number', description: 'Longer silences are cut out' },
           describe: { type: 'array', items: { type: 'string', enum: ['commits', 'title', 'branch'] }, description: 'First available one becomes the description' },
           autoRequestsPerHour: { type: 'number', description: 'Keep at 20 on the Free plan' }, reportDir: str('Folder for reports'), reportHour: { type: 'number', description: 'Hour on the 1st' }, notify: bool('macOS notification'),
@@ -206,7 +258,7 @@ async function reply({ method, params = {} }) {
   if (method === 'initialize') {
     return {
       protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[0], capabilities: { tools: {} },
-      serverInfo: { name: 'clockify', version: '1.0.0' }, instructions: 'Clockify time tracking for agent sessions. Sessions are logged automatically; use these tools to choose projects, edit entries and build reports.',
+      serverInfo: { name: 'clockify', version: '1.1.0' }, instructions: 'Clockify time tracking for agent sessions. Sessions are logged automatically; use these tools to turn reporting on or off for a session, choose projects, rename entries, change settings and build reports.',
     };
   }
   if (method === 'ping') return {};

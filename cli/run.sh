@@ -15,4 +15,4 @@ if [ ! -x "$node" ]; then
   [ "$1" = hook ] && exit 0
   exit 1
 fi
-exec "$node" "$here/src/cli.mjs" "$@"
+exec "$node" "$here/cli/main.mjs" "$@"

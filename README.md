@@ -1,54 +1,94 @@
-# Clockify for agents
+# clockify-agents
 
-A Claude Code plugin that logs agent work to Clockify, picks the project for each repo, and writes a report on the 1st of every month. Needs Node 20+ and has no dependencies.
+Log AI agent work to [Clockify](https://clockify.me) automatically. Each agent session becomes a time entry, named after the session, in the right project.
 
-## Set up
+- **MCP server** (any MCP client): status, projects, entries, settings, monthly report.
+- **Claude Code plugin**: hooks that start and end entries on their own, plus slash commands.
 
-    sh scripts/run.sh setup
+Node 20+, no dependencies. macOS, Linux.
 
-Keep this folder outside Downloads, Desktop and Documents, since macOS blocks background jobs from reading those. The plugin and the hourly job both run from here, so if you move the folder, run setup again.
+## Install
 
-The API key is stored in your macOS Keychain. It is only ever sent to `*.clockify.me`.
+```sh
+git clone https://github.com/gioragen/clockify-agents ~/repos/clockify-agents
+sh ~/repos/clockify-agents/cli/run.sh setup
+```
 
-## Use
+Setup asks for a Clockify API key (Clockify → Preferences → Advanced → Manage API keys) and stores it in the macOS Keychain (`~/.clockify-agents/api-key` on Linux). It then schedules an hourly sync and installs the Claude Code plugin. Restart open Claude Code sessions afterwards.
 
-In Claude Code, ask in plain words ("log this repo to Koala Inspector", "rename the last entry", "move this month too") or use:
+Keep the folder outside Downloads, Desktop and Documents: macOS blocks background jobs there. If you move or update it, run `setup` again (no questions the second time; `--reconfigure` asks again).
+
+## Use in Claude Code
+
+Tracking is automatic. You can also ask in plain words ("don't log this session", "log this repo to Koala Inspector").
 
 | Command | Does |
 | --- | --- |
-| `/clockify:status` | Current project, time today, anything stuck |
-| `/clockify:link [project]` | Choose the project for this repo, or `ignore` it |
-| `/clockify:report [YYYY-MM]` | Build a report now |
+| `/clockify:status` | Is this session reported, project, entry name, time today |
+| `/clockify:track on\|off\|auto` | Report this session or not. `on` also sends its earlier time |
+| `/clockify:track name <text>` | Entry name for this session (default: session name) |
+| `/clockify:link <project> [--session]` | Project for this repo (all worktrees), or only this session |
+| `/clockify:link ignore` | Never log this repo |
+| `/clockify:settings [key value]` | Show or change the settings below |
+| `/clockify:report [YYYY-MM]` | Build the monthly report now (also runs on the 1st) |
 
-In a terminal: `sh scripts/run.sh doctor | sync | report [YYYY-MM] | uninstall`.
+## Settings
 
-## How the project is chosen
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `autoStart` | `linked` | Which sessions are reported: `linked` (repo has a project), `always`, `never` |
+| `autoLink` | `true` | Link a repo to a project with a clearly matching name (`aitoday` → "AI Today") |
+| `onNoMatch` | `hold` | Repo matches no project: `hold` and ask, `create` one, or use `defaultProject` |
+| `idleMinutes` | `30` | Auto-end: an entry ends after this long with no agent work; shorter pauses stay in it |
+| `endOnSessionClose` | `true` | Auto-end: closing or archiving a session ends its entry at once |
+| `countWaits` | `true` | Time waiting for your approval counts (unless longer than `idleMinutes`) |
+| `maxSilentMinutes` | `60` | Silences longer than this are cut (sleeping laptop) |
+| `minMinutes` | `1` | Shorter entries are dropped |
+| `billable` | `false` | Default billable flag (can be set per project link) |
+| `autoRequestsPerHour` | `20` | Background API budget. Clockify Free allows 30/hour |
 
-1. A choice made for this session only
-2. The saved link for the repo. All worktrees share it, because it is keyed by git remote
-3. Your rules, such as `github.com/acme/*` to a client project
-4. A confident name match (`aitoday` = "AI Today", `koala-inspector-dev` = "Koala Inspector")
-5. A similar but uncertain name: the time is held and you are asked
-6. No match: create a project, hold the time, or use a default (`onNoMatch`)
+Stored in `~/.clockify-agents/config.json`.
 
-## What counts as time
+## How it works
 
-- From your prompt until Claude stops, including background subagents. Pauses up to 5 minutes stay in the same entry.
-- Time spent waiting for you to approve or answer something is left out when the wait is longer than that pause.
-- Silences over 60 minutes are cut, so a sleeping laptop is not logged. A single command that runs silently for longer is cut too; raise `maxSilentMinutes` if you have those.
-- Blocks under a minute are not logged.
-- Entries are added as finished entries, so a timer you started yourself is never stopped.
-- Parallel agents overlap. Reports show agent time (the sum) and elapsed time (overlaps counted once).
-- Everything is non-billable unless you say otherwise.
+- **Start:** your first prompt in a session, if it is reported.
+- **End:** `idleMinutes` with no agent work, or the session closing. The end is the last real activity. Background agents count as work.
+- **Project:** session choice → repo link → your rules → name match → `onNoMatch`. Repo links are keyed by git remote, so all worktrees share one.
+- **Name:** the session name. Renaming the session renames the entry, unless you edited it in Clockify.
+- **Sync:** finished entries are sent in the background, tagged `claude-code`. Clockify allows one running timer, so entries are never left running, and a timer you started yourself is never touched.
+- **Privacy:** only timestamps are read. Prompts and code are never sent. The API key is only sent to `*.clockify.me`.
 
-Entry descriptions start with the repo name, followed by your commit subjects, or the session title, or the branch. Prompts and code are never sent.
+## Use with other MCP clients
 
-## Limits
+The MCP server works on its own. For example, in Claude Desktop or Cursor:
 
-Clockify's Free plan allows 30 API requests an hour per workspace. Background sync stops at 20 and queues the rest. On a paid plan, raise `autoRequestsPerHour`.
+```json
+{ "mcpServers": { "clockify": { "command": "/bin/sh", "args": ["/Users/you/repos/clockify-agents/cli/run.sh", "mcp"] } } }
+```
 
-## Files
+Automatic session tracking needs a platform adapter. Only Claude Code has one today.
 
-`~/.clockify-agents/` holds settings (`config.json`), the local history and `log.txt`. Reports go to `~/clockify-reports/`.
+## Layout
 
-Run the tests with `npm test`.
+```
+core/                  platform-neutral: Clockify API, tracker, project matching, sync, report, setup
+mcp/server.mjs         MCP server (any client)
+platforms/claude-code/ hooks, slash commands, adapter (hook payload → tracker event)
+cli/                   run.sh + main.mjs: setup | doctor | sync | report | mcp | uninstall
+.claude-plugin/        Claude Code plugin and marketplace manifests
+```
+
+To add a platform, create `platforms/<name>/adapter.mjs` that maps its hooks to the tracker events listed at the top of `core/track.mjs`, then add it to `platforms/index.mjs`.
+
+## Commands
+
+```sh
+sh cli/run.sh doctor       # check the install
+sh cli/run.sh sync         # send now
+sh cli/run.sh uninstall    # remove job, plugin and key (history stays in ~/.clockify-agents)
+npm test
+```
+
+## License
+
+MIT

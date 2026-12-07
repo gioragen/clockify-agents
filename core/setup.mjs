@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { client, REGIONS } from './api.mjs';
 import { deleteKey, getKey, looksLikeKey, setKey } from './secret.mjs';
@@ -30,7 +30,7 @@ export function plist(root = ROOT) {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>${LABEL}</string>
-  <key>ProgramArguments</key><array><string>/bin/sh</string><string>${x(path.join(root, 'scripts/run.sh'))}</string><string>tick</string></array>
+  <key>ProgramArguments</key><array><string>/bin/sh</string><string>${x(path.join(root, 'cli/run.sh'))}</string><string>tick</string></array>
   <key>StartCalendarInterval</key><dict><key>Minute</key><integer>7</integer></dict>
   <key>RunAtLoad</key><true/>
   <key>ProcessType</key><string>Background</string>
@@ -38,17 +38,22 @@ export function plist(root = ROOT) {
 `;
 }
 
-export async function setup() {
+/**
+ * Connects Clockify, schedules the hourly job and installs every platform adapter.
+ * Already set up: re-runs without questions (use after moving the folder or updating). --reconfigure asks again.
+ */
+export async function setup(platforms = [], { reconfigure = false } = {}) {
   if (mac && /^(Downloads|Desktop|Documents)(\/|$)/.test(path.relative(os.homedir(), ROOT))) {
     throw new Error(`macOS blocks background jobs from reading ${ROOT}. Move this folder somewhere like ~/repos/clockify-agents and run setup there.`);
   }
-  if (!process.stdin.isTTY) throw new Error('Run setup in a terminal window: it asks a few questions.');
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  let key = getKey(); let found;
+  if (key) { try { found = await connect(key); } catch (e) { if (![401, 403].includes(e.status)) throw e; key = null; console.log('The saved API key no longer works.'); } }
+  const ask = reconfigure || !found || !loadConfig().workspaceId;
+  if (ask && !process.stdin.isTTY) throw new Error('Run setup in a terminal window: it asks a few questions.');
+  const rl = ask ? readline.createInterface({ input: process.stdin, output: process.stdout }) : null;
   try {
-    let key = getKey(); let found;
-    if (key) { try { found = await connect(key); } catch (e) { if (![401, 403].includes(e.status)) throw e; key = null; console.log('The saved API key no longer works.'); } }
-    if (!key && mac) {
-      console.log('\nOpening Clockify in Chrome. On the Advanced tab: Manage API keys > Generate new, name it "Claude Code", then click Copy.');
+    if (!found && mac) {
+      console.log('\nOpening Clockify in your browser. On the Advanced tab: Manage API keys > Generate new, name it "Agents", then click Copy.');
       if (run('open', '-a', 'Google Chrome', KEY_PAGE).status !== 0) run('open', KEY_PAGE);
     }
     while (!found) {
@@ -58,52 +63,51 @@ export async function setup() {
     }
     fs.mkdirSync(HOME, { recursive: true, mode: 0o700 });
     if (getKey() !== key) { setKey(key); if (mac) spawnSync('pbcopy', { input: '' }); }
-    console.log(`\nConnected as ${found.user.name || found.user.email}.${mac ? ' Key saved in your Keychain, clipboard cleared.' : ''}`);
+    console.log(`\nConnected as ${found.user.name || found.user.email}.${mac ? ' Key saved in your Keychain.' : ''}`);
 
-    let ws = found.workspaces.find((w) => w.id === (found.user.activeWorkspace || found.user.defaultWorkspace)) || found.workspaces[0];
-    if (found.workspaces.length > 1) {
-      found.workspaces.forEach((w, i) => console.log(`  ${i + 1}. ${w.name}`));
-      const n = Number(await rl.question(`Workspace number [${found.workspaces.indexOf(ws) + 1}]: `));
-      ws = found.workspaces[n - 1] || ws;
+    if (ask) {
+      let ws = found.workspaces.find((w) => w.id === (found.user.activeWorkspace || found.user.defaultWorkspace)) || found.workspaces[0];
+      if (found.workspaces.length > 1) {
+        found.workspaces.forEach((w, i) => console.log(`  ${i + 1}. ${w.name}`));
+        const n = Number(await rl.question(`Workspace number [${found.workspaces.indexOf(ws) + 1}]: `));
+        ws = found.workspaces[n - 1] || ws;
+      }
+      const a = (await rl.question('\nWhen a repo matches no Clockify project, create one with the repo name? [y/N] ')).trim().toLowerCase();
+      const changed = loadConfig().workspaceId && loadConfig().workspaceId !== ws.id;
+      updateConfig((c) => {
+        Object.assign(c, { apiBase: found.base, workspaceId: ws.id, userId: found.user.id, onNoMatch: a.startsWith('y') ? 'create' : 'hold' });
+        if (changed) { c.links = {}; c.rules = []; delete c.defaultProjectId; } // project ids belong to one workspace
+      });
+      updateCache((c) => { if (changed) { c.projects = null; c.tagIds = {}; } c.lastReport ||= prevMonth(); });
     }
-    const a = (await rl.question('\nWhen a repo matches no Clockify project, create one with the repo name? [Y/n] ')).trim().toLowerCase();
-    const changed = loadConfig().workspaceId && loadConfig().workspaceId !== ws.id;
-    updateConfig((c) => {
-      Object.assign(c, { apiBase: found.base, workspaceId: ws.id, userId: found.user.id, onNoMatch: a.startsWith('n') ? 'hold' : 'create' });
-      if (changed) { c.links = {}; c.rules = []; delete c.defaultProjectId; } // project ids belong to one workspace
-    });
-    updateCache((c) => { if (changed) { c.projects = null; c.tagIds = {}; } c.lastReport ||= prevMonth(); });
     const api = client(); await api.tagId(); const projects = await api.projects(0);
-    console.log(`Using workspace "${ws.name}" with ${projects.length} active projects.`);
+    console.log(`Using workspace ${loadConfig().workspaceId} with ${projects.length} active projects.`);
     fs.writeFileSync(at('node-path'), process.execPath);
 
     if (mac) {
       fs.mkdirSync(path.dirname(PLIST), { recursive: true }); fs.writeFileSync(PLIST, plist());
       run('launchctl', 'bootout', `gui/${process.getuid()}/${LABEL}`);
       const r = run('launchctl', 'bootstrap', `gui/${process.getuid()}`, PLIST);
-      console.log(r.status === 0 ? 'Hourly sync and the monthly report are scheduled.' : `Could not schedule the background job: ${r.stderr.trim()}. Reports will still run when you open Claude Code.`);
+      console.log(r.status === 0 ? 'Hourly sync and the monthly report are scheduled.' : `Could not schedule the background job: ${r.stderr.trim()}. Reports will still run when an agent session starts.`);
     }
-    const add = run('claude', 'plugin', 'marketplace', 'add', ROOT);
-    const inst = add.error ? add : run('claude', 'plugin', 'install', 'clockify@gyoza');
-    console.log(inst.status === 0 ? '\nDone. Restart Claude Code sessions that are already open.'
-      : `\nAlmost done. The plugin could not be added automatically, so run:\n  claude plugin marketplace add "${ROOT}"\n  claude plugin install clockify@gyoza\n${(inst.stderr || '').trim()}`);
-  } finally { rl.close(); }
+    for (const p of platforms) { const r = p.install(ROOT); console.log(`${p.name}: ${r.message}`); }
+  } finally { rl?.close(); }
 }
 
-export function doctor() {
+export function doctor(platforms = []) {
   const cfg = loadConfig(); const c = loadCache();
   const row = (ok, text) => console.log(`${ok ? 'ok  ' : 'FAIL'} ${text}`);
   row(Number(process.versions.node.split('.')[0]) >= 20, `Node ${process.versions.node}`);
   row(!!getKey(), 'API key readable');
   row(!!cfg.workspaceId, 'Workspace chosen');
   if (mac) row(run('launchctl', 'print', `gui/${process.getuid()}/${LABEL}`).status === 0, 'Background job loaded');
-  row((run('claude', 'plugin', 'list').stdout || '').includes('clockify@gyoza'), 'Claude Code plugin installed');
+  for (const p of platforms) for (const [ok, text] of p.checks()) row(ok, text);
   row(!c.lastError, `Last sync ${c.lastSync ? new Date(c.lastSync).toLocaleString() : 'never'}${c.lastError ? `: ${c.lastError}` : ''}`);
 }
 
-export function uninstall() {
+export function uninstall(platforms = []) {
   if (mac) { run('launchctl', 'bootout', `gui/${process.getuid()}/${LABEL}`); fs.rmSync(PLIST, { force: true }); }
-  run('claude', 'plugin', 'uninstall', 'clockify@gyoza'); run('claude', 'plugin', 'marketplace', 'remove', 'gyoza');
+  for (const p of platforms) p.uninstall();
   deleteKey();
   console.log(`Removed the plugin, the background job and the saved key. Your local history stays in ${HOME}. Revoke the key in Clockify if you no longer need it.`);
 }

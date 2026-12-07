@@ -35,7 +35,7 @@ export async function buildReport(month, { auto = false } = {}) {
   for (const r of rows) { const k = `${r.client}\0${r.project}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
   const sum = (l) => l.reduce((n, r) => n + r.end - r.start, 0);
   const stats = (l) => ({ agent: sum(l), elapsed: union(l), billable: sum(l.filter((r) => r.billable)), entries: l.length, subagents: l.reduce((n, r) => n + r.subagents, 0) });
-  const missing = loadBlocks(month).filter((b) => b.status === 'held' || waiting(b) || b.status === 'open');
+  const missing = loadBlocks(month).filter((b) => !b.off && (b.status === 'held' || waiting(b) || b.status === 'open'));
   return {
     month, rows, total: stats(rows),
     projects: [...groups.values()].map((l) => ({ name: l[0].project, client: l[0].client, ...stats(l) })).sort((a, b) => b.agent - a.agent),
@@ -102,7 +102,7 @@ export async function monthlyReportIfDue(now = Date.now()) {
   const done = loadCache().lastReport || '';
   if (!cfg.workspaceId || done >= month || (d.getDate() === 1 && d.getHours() < cfg.reportHour)) return null;
   // Give unsent time up to three days to reach Clockify before reporting without it.
-  const unsent = allBlocks().some((b) => b.start < monthRange(month)[1] && (b.status === 'open' || b.status === 'pending' || b.status === 'sending'));
+  const unsent = allBlocks().some((b) => !b.off && b.start < monthRange(month)[1] && (b.status === 'open' || b.status === 'pending' || b.status === 'sending'));
   if (unsent && d.getDate() <= 3) return null;
   const r = await buildReport(month, { auto: true });
   const files = r.rows.length || r.missing.count ? saveReport(r) : [];

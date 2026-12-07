@@ -1,0 +1,127 @@
+// Claude Code adapter: hook payloads -> tracker events, transcript timestamps -> activity,
+// plus installing the plugin. Everything Claude Code specific lives in this folder.
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { handle, registerActivity, tracking } from '../../core/track.mjs';
+import { allBlocks, at, loadCache, loadConfig, log, updateCache } from '../../core/store.mjs';
+import { repoInfo } from '../../core/repo.mjs';
+
+export const id = 'claude-code';
+export const name = 'Claude Code';
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const CLI = path.join(ROOT, 'cli/main.mjs');
+const PLUGIN = 'clockify@gyoza';
+const TAIL = 20 * 1024 * 1024;
+
+function tail(file) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const size = fs.fstatSync(fd).size;
+    const buf = Buffer.alloc(Math.min(size, TAIL));
+    fs.readSync(fd, buf, 0, buf.length, size - buf.length);
+    return buf.toString('utf8');
+  } finally { fs.closeSync(fd); }
+}
+
+/** Times at which the session or its subagents did something. Only timestamps are read, never content. */
+export function transcriptActivity({ path: transcript }, from, to) {
+  if (!transcript) return [];
+  const files = [transcript];
+  const sub = path.join(transcript.replace(/\.jsonl$/, ''), 'subagents');
+  try { for (const n of fs.readdirSync(sub)) if (n.endsWith('.jsonl')) files.push(path.join(sub, n)); } catch {}
+  const out = [];
+  for (const f of files) {
+    try {
+      if (fs.statSync(f).mtimeMs < from) continue;
+      for (const line of tail(f).split('\n')) {
+        if (!/"type":\s*"(assistant|user)"/.test(line)) continue;
+        let t; try { t = Date.parse(JSON.parse(line).timestamp); } catch { continue; }
+        if (t > from && t < to) out.push(t);
+      }
+    } catch {}
+  }
+  return out.sort((a, b) => a - b);
+}
+registerActivity(id, transcriptActivity);
+
+const isAgentTask = (t) => ['subagent', 'workflow', 'teammate'].includes(t.type) && !/complete|fail|kill|stop/i.test(t.status || '');
+
+/** Maps one hook payload to a tracker event, or null when the tracker does not care. */
+export function toEvent(hook, e) {
+  if (!e.session_id) return null;
+  const base = { session: e.session_id, cwd: e.cwd, title: e.session_title, activity: e.transcript_path && { kind: id, path: e.transcript_path } };
+  switch (hook) {
+    case 'SessionStart': return ['start', base];
+    case 'UserPromptSubmit': return e.agent_id ? null : ['prompt', base];
+    case 'Wait': return ['wait', base];
+    case 'Resume': return ['resume', { ...base, ranMs: /^(AskUserQuestion|ExitPlanMode)$/.test(e.tool_name) ? 0 : e.duration_ms || 0 }];
+    case 'SubagentStop': return e.agent_type ? ['subagent', base] : null; // Claude Code's own helper agents have no type
+    case 'Stop': return e.agent_id ? null : ['stop', { ...base, background: (e.background_tasks || []).some(isAgentTask) }];
+    case 'SessionEnd': return ['end', base];
+    default: return null;
+  }
+}
+
+export function hook(kind, e, now) {
+  const ev = toEvent(kind, e);
+  return ev ? handle(ev[0], ev[1], now) : null;
+}
+
+/** Lines to show when a session opens: notices, and why this session is or is not reported. */
+function startNotice(e) {
+  const repo = repoInfo(e.cwd); const cache = loadCache(); const lines = [];
+  if (cache.notices?.[repo.key]) lines.push(cache.notices[repo.key]);
+  if (cache.reportNotice) lines.push(cache.reportNotice);
+  const t = tracking(null, repo, loadConfig(), cache.projects || []);
+  const maybe = t.r.suggestions?.length ? ` (maybe ${t.r.suggestions.join(' or ')})` : '';
+  if (t.r.action === 'hold' && repo.git && allBlocks().some((b) => b.repoKey === repo.key && b.status === 'held' && !b.off)) {
+    lines.push(`${repo.name} has time waiting for a project${maybe}. Run /clockify:link to choose one.`);
+  } else if (t.r.action === 'hold' && repo.git && maybe) {
+    lines.push(`Not reporting this session: ${repo.name} has no project yet${maybe}. Run /clockify:link to choose one, or /clockify:track on.`);
+  }
+  if (lines.length) updateCache((c) => { if (c.notices) delete c.notices[repo.key]; delete c.reportNotice; });
+  return lines;
+}
+
+/** Entry point for `run.sh hook claude-code <Hook>`. Must never get in the way of Claude Code. */
+export async function runHook(kind) {
+  try {
+    if (!fs.existsSync(at('config.json'))) return;
+    const e = JSON.parse(fs.readFileSync(0, 'utf8'));
+    hook(kind, e);
+    if (kind === 'SessionStart' && e.source !== 'compact') {
+      const lines = startNotice(e);
+      if (lines.length) process.stdout.write(JSON.stringify({ systemMessage: `Clockify: ${lines.join('\n')}` }));
+    }
+    if (['SessionStart', 'Stop', 'SessionEnd'].includes(kind)) {
+      spawn(process.execPath, [CLI, 'tick'], { detached: true, stdio: 'ignore' }).unref();
+    }
+  } catch (err) { log(`hook ${kind}: ${err.message}`); }
+}
+
+/** Which folder and session an MCP call comes from. */
+export const context = () => ({ projectDir: process.env.CLAUDE_PROJECT_DIR, sessionId: process.env.CLAUDE_CODE_SESSION_ID });
+
+const claude = (...args) => spawnSync('claude', args, { encoding: 'utf8' });
+export const available = () => !claude('--version').error;
+
+/** Adds this folder as a plugin marketplace and installs (or refreshes) the plugin for the user. */
+export function install(root = ROOT) {
+  if (!available()) return { ok: false, message: 'Claude Code CLI not found, skipped.' };
+  const add = claude('plugin', 'marketplace', 'add', root);
+  if (add.status !== 0) claude('plugin', 'marketplace', 'update', 'gyoza');
+  const listed = (claude('plugin', 'list').stdout || '').includes(PLUGIN);
+  const r = listed ? claude('plugin', 'update', PLUGIN) : claude('plugin', 'install', PLUGIN);
+  return r.status === 0
+    ? { ok: true, message: 'Claude Code plugin installed. Restart open Claude Code sessions.' }
+    : { ok: false, message: `Could not install the Claude Code plugin. Run:\n  claude plugin marketplace add "${root}"\n  claude plugin install ${PLUGIN}\n${(r.stderr || '').trim()}` };
+}
+
+export function uninstall() {
+  if (!available()) return;
+  claude('plugin', 'uninstall', PLUGIN); claude('plugin', 'marketplace', 'remove', 'gyoza');
+}
+
+export const checks = () => [[available() && (claude('plugin', 'list').stdout || '').includes(PLUGIN), 'Claude Code plugin installed']];

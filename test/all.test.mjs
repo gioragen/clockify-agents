@@ -10,14 +10,17 @@ const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cka-')));
 process.env.CLOCKIFY_AGENTS_HOME = path.join(tmp, 'home');
 process.env.CLOCKIFY_AGENTS_TEST = '1';
 process.env.CLOCKIFY_API_KEY = 'test-key-test-key-test-key';
-const store = await import('../src/store.mjs');
-const { handle, segments, sweep } = await import('../src/track.mjs');
-const { score, resolve, findProject } = await import('../src/match.mjs');
-const { normalizeRemote, repoInfo } = await import('../src/repo.mjs');
-const { sync } = await import('../src/sync.mjs');
-const { union, csv, html, monthlyReportIfDue } = await import('../src/report.mjs');
-const { tools } = await import('../src/mcp.mjs');
-const { client } = await import('../src/api.mjs');
+const store = await import('../core/store.mjs');
+const { segments, sweep } = await import('../core/track.mjs');
+const claude = await import('../platforms/claude-code/adapter.mjs');
+const handle = claude.hook; // tests drive the tracker with real Claude Code hook payloads
+const { score, resolve, findProject } = await import('../core/match.mjs');
+const { normalizeRemote, repoInfo } = await import('../core/repo.mjs');
+const { sync } = await import('../core/sync.mjs');
+const { union, csv, html, monthlyReportIfDue } = await import('../core/report.mjs');
+const { tools, usePlatforms } = await import('../mcp/server.mjs');
+const { client } = await import('../core/api.mjs');
+usePlatforms([claude]);
 
 const M = 60_000;
 const db = { entries: [], projects: [], tags: [], calls: [], fail: null };
@@ -91,30 +94,34 @@ test('segments cut silences and waits', () => {
   assert.deepEqual(segments(0, 100, [10, 20], [], 1000), [[0, 100]]);
   assert.deepEqual(segments(0, 300, [10, 250], [], 100), [[0, 10], [250, 300]]);
   assert.deepEqual(segments(0, 100, [], [[20, 60]], 1000), [[0, 20], [60, 100]]);
+  assert.deepEqual(segments(0, 100, [], [[20, 60]], 1000, 50), [[0, 100]], 'a wait shorter than keepWait counts');
 });
 
 test('close turns merge, a long break starts a new entry', () => {
   const t = Date.now() - 300 * M; const go = (k, m, x) => handle(k, ev('merge', repo, x), t + m * M);
-  go('SessionStart', 0); go('UserPromptSubmit', 0); go('Stop', 4); go('UserPromptSubmit', 7); go('Stop', 10); go('UserPromptSubmit', 40); go('Stop', 45); go('SessionEnd', 46);
+  go('SessionStart', 0); go('UserPromptSubmit', 0); go('Stop', 4); go('UserPromptSubmit', 7); go('Stop', 10); go('UserPromptSubmit', 41); go('Stop', 46); go('SessionEnd', 47);
   assert.deepEqual(of('merge').map((b) => [(b.end - b.start) / M, b.turns, b.activeMs / M, b.status]), [[10, 2, 7, 'pending'], [5, 1, 5, 'pending']]);
 });
 
-test('time waiting for permission is not logged', () => {
+test('a long wait for permission is not logged, a short one is', () => {
   const t = Date.now() - 290 * M; const go = (k, m, x) => handle(k, ev('wait', repo, x), t + m * M);
   go('UserPromptSubmit', 0); go('Wait', 2); assert.ok(fs.existsSync(store.waitFile('wait')));
-  go('Resume', 33, { tool_name: 'Bash', duration_ms: 3 * M }); assert.ok(!fs.existsSync(store.waitFile('wait'))); go('Stop', 35); go('SessionEnd', 35);
+  go('Resume', 40, { tool_name: 'Bash', duration_ms: 3 * M }); assert.ok(!fs.existsSync(store.waitFile('wait'))); go('Stop', 42); go('SessionEnd', 42);
   assert.deepEqual(of('wait').map((b) => (b.end - b.start) / M), [2, 5]);
+  const u = Date.now() - 240 * M; const go2 = (k, m, x) => handle(k, ev('wait2', repo, x), u + m * M);
+  go2('UserPromptSubmit', 0); go2('Wait', 2); go2('Resume', 12, { tool_name: 'AskUserQuestion' }); go2('Stop', 15); go2('SessionEnd', 15);
+  assert.deepEqual(of('wait2').map((b) => (b.end - b.start) / M), [15]);
 });
 
 test('after a denied permission, later work still counts', () => {
-  const t = Date.now() - 285 * M; handle('UserPromptSubmit', ev('deny', repo, { transcript_path: transcript('deny', t + M, t + 20 * M, t + 22 * M) }), t);
-  handle('Wait', ev('deny'), t + 2 * M); handle('Stop', ev('deny'), t + 25 * M); handle('SessionEnd', ev('deny'), t + 25 * M);
+  const t = Date.now() - 285 * M; handle('UserPromptSubmit', ev('deny', repo, { transcript_path: transcript('deny', t + M, t + 40 * M, t + 42 * M) }), t);
+  handle('Wait', ev('deny'), t + 2 * M); handle('Stop', ev('deny'), t + 45 * M); handle('SessionEnd', ev('deny'), t + 45 * M);
   assert.deepEqual(of('deny').map((b) => (b.end - b.start) / M), [2, 5]);
 });
 
 test('Esc ends the turn at the last activity; a crash is swept', () => {
   const t = Date.now() - 280 * M; const f = transcript('esc', t + M, t + 3 * M);
-  handle('UserPromptSubmit', ev('esc', repo, { transcript_path: f }), t); handle('UserPromptSubmit', ev('esc'), t + 30 * M); handle('Stop', ev('esc'), t + 32 * M); handle('SessionEnd', ev('esc'), t + 32 * M);
+  handle('UserPromptSubmit', ev('esc', repo, { transcript_path: f }), t); handle('UserPromptSubmit', ev('esc'), t + 40 * M); handle('Stop', ev('esc'), t + 42 * M); handle('SessionEnd', ev('esc'), t + 42 * M);
   assert.deepEqual(of('esc').map((b) => (b.end - b.start) / M), [3, 2]);
   const c = Date.now() - 270 * M; handle('UserPromptSubmit', ev('crash', repo, { transcript_path: transcript('crash', c + 6 * M) }), c); sweep();
   assert.deepEqual(of('crash').map((b) => [(b.end - b.start) / M, b.status]), [[6, 'pending']]);
@@ -167,7 +174,7 @@ test('short blocks are skipped; commits become the description', async () => {
 test('tools: choose, hold and release, move, edit keeps other fields, delete', async () => {
   process.env.CLAUDE_PROJECT_DIR = repo; db.projects.push({ id: 'pf', name: 'Finance', clientName: 'Acme' });
   const fin = path.join(tmp, 'finance-agent'); fs.mkdirSync(fin); git(fin, 'init', '-q'); store.updateCache((c) => { c.projectsAt = 0; });
-  quick('fin', fin, 60); await sync(); assert.equal(of('fin')[0].status, 'held');
+  quick('fin', fin, 60); await sync(); assert.deepEqual([of('fin')[0].status, of('fin')[0].off], ['pending', true], 'no project yet: not reported');
   process.env.CLAUDE_PROJECT_DIR = fin; const r = await tools.choose_project.run({ project: 'finance', billable: true });
   assert.equal(r.sync.sent, 1); const e = db.entries.at(-1); assert.deepEqual([e.projectId, e.billable], ['pf', true]);
   await assert.rejects(tools.choose_project.run({ project: 'Nope' }), /No active/);
@@ -182,6 +189,46 @@ test('tools: choose, hold and release, move, edit keeps other fields, delete', a
   await tools.choose_project.run({ ignore: true }); quick('ign', fin, 50); await sync(); assert.equal(of('ign')[0].status, 'ignored');
   await assert.rejects(tools.configure.run({ set: { apiBase: 'https://evil.test' } }), /Invalid/);
   assert.throws(() => client({ base: 'https://evil.test' }), /Refusing/);
+});
+
+test('toggle: off without a project, on reports the whole session; entries take the session name and follow renames', async () => {
+  const scratch = path.join(tmp, 'scratch'); fs.mkdirSync(scratch); process.env.CLAUDE_PROJECT_DIR = scratch;
+  const t = Date.now() - 40 * M;
+  handle('UserPromptSubmit', ev('tog', scratch, { session_title: 'Fix login' }), t); handle('Stop', ev('tog', scratch), t + 5 * M);
+  assert.equal(of('tog')[0].off, true, 'not a repo with a project: off by default');
+  handle('UserPromptSubmit', ev('tog', scratch), Date.now() - 20 * M);
+  assert.equal((await tools.track.run({})).reporting, 'off');
+  assert.equal((await tools.track.run({ enabled: true })).reporting, 'on'); assert.equal(of('tog')[0].off, false, 'earlier time is released');
+  await tools.choose_project.run({ project: 'Finance', scope: 'session' });
+  handle('Stop', ev('tog', scratch), Date.now() - 18 * M); handle('SessionEnd', ev('tog', scratch), Date.now() - 18 * M); await sync();
+  assert.equal(of('tog').length, 1); const id = of('tog')[0].entryId; const e = () => db.entries.find((x) => x.id === id);
+  assert.deepEqual([e().description, e().projectId], ['Fix login', 'pf']);
+  handle('SessionStart', ev('tog', scratch, { session_title: 'Fix login flow' })); await sync(); assert.equal(e().description, 'Fix login flow');
+  handle('UserPromptSubmit', ev('tog', scratch)); await tools.track.run({ name: 'Login work' }); await sync(); assert.equal(e().description, 'Login work');
+  e().description = 'edited by hand'; await tools.track.run({ name: '' }); await sync(); assert.equal(e().description, 'edited by hand', 'hand edits win');
+  const n = db.entries.length; await tools.track.run({ enabled: false });
+  handle('Stop', ev('tog', scratch), Date.now() + 3 * M); handle('SessionEnd', ev('tog', scratch), Date.now() + 3 * M); await sync();
+  assert.equal(db.entries.length, n, 'off: nothing sent');
+});
+
+test('settings: autoStart, autoLink, endOnSessionClose, countWaits', async () => {
+  const set = (x) => tools.configure.run({ set: x });
+  await set({ autoStart: 'never' }); quick('never', repo, 30); assert.equal(of('never')[0].off, true);
+  const loose = path.join(tmp, 'loose'); fs.mkdirSync(loose);
+  await set({ autoStart: 'always' }); quick('always', loose, 28); assert.equal(of('always')[0].off, false);
+  await sync(); assert.equal(of('always')[0].status, 'held', 'always: reported, waits for a project');
+  await set({ autoStart: 'linked' });
+  const P = [{ id: 'k', name: 'Koala Inspector', clientName: '' }]; const R = { name: 'koala-inspector', key: 'github.com/x/koala-inspector', git: true };
+  assert.equal(resolve(R, null, store.loadConfig(), P).action, 'use');
+  await set({ autoLink: false }); assert.deepEqual(resolve(R, null, store.loadConfig(), P), { action: 'hold', suggestions: ['Koala Inspector'] }); await set({ autoLink: true });
+  await set({ endOnSessionClose: false }); quick('keep', repo, 40); assert.equal(of('keep')[0].status, 'open'); sweep(); assert.equal(of('keep')[0].status, 'pending', 'idle ends it');
+  await set({ endOnSessionClose: true, countWaits: false });
+  const u = Date.now() - 20 * M; handle('UserPromptSubmit', ev('cw'), u); handle('Wait', ev('cw'), u + 2 * M);
+  handle('Resume', ev('cw', repo, { tool_name: 'AskUserQuestion' }), u + 7 * M); handle('Stop', ev('cw'), u + 9 * M); handle('SessionEnd', ev('cw'), u + 9 * M);
+  assert.deepEqual(of('cw').map((b) => (b.end - b.start) / M), [2, 2]);
+  await set({ countWaits: true });
+  await assert.rejects(set({ autoStart: 'sometimes' }), /Invalid/);
+  assert.equal((await sync()).error, null);
 });
 
 test('report runs once, on the 1st after the set hour, and waits for unsent time', async () => {
@@ -199,7 +246,7 @@ test('report runs once, on the 1st after the set hour, and waits for unsent time
 });
 
 test('parallel hooks do not lose updates', async () => {
-  const cli = new URL('../src/cli.mjs', import.meta.url).pathname;
+  const cli = new URL('../cli/main.mjs', import.meta.url).pathname;
   const run = (kind, e) => new Promise((r) => { const p = spawn(process.execPath, [cli, 'hook', kind], { stdio: ['pipe', 'pipe', 'inherit'], env: process.env }); p.on('exit', r); p.stdin.end(JSON.stringify(e)); });
   handle('UserPromptSubmit', ev('par'), Date.now() - 5 * M);
   await Promise.all(Array.from({ length: 12 }, () => run('SubagentStop', ev('par', repo, { agent_id: 'a', agent_type: 'Explore' }))));

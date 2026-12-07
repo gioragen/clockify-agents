@@ -13,10 +13,14 @@ export const DEFAULTS = {
   defaultProjectId: null,   // used when onNoMatch = default
   billable: false,          // can be overridden per link
   tag: 'claude-code',
-  mergeGapMinutes: 5,       // a pause this short stays inside one entry
+  autoStart: 'linked',      // linked: report sessions in repos that have a project | always | never (use /clockify:track on)
+  autoLink: true,           // link a repo to a project with a clearly matching name
+  idleMinutes: 30,          // auto-end: an entry ends after this long with no agent work; shorter pauses stay inside it
+  countWaits: true,         // time waiting for your approval or answer counts, unless longer than idleMinutes
+  endOnSessionClose: true,  // auto-end: closing or archiving a session ends its entry at once
   minMinutes: 1,            // shorter blocks are not sent
   maxSilentMinutes: 60,     // no agent activity for this long = laptop asleep or hung
-  describe: ['commits', 'title', 'branch'],
+  describe: ['title', 'commits', 'branch'], // first available; title = session name, sent as is
   autoRequestsPerHour: 20,  // Clockify Free allows 30/hour per workspace
   reportDir: '~/clockify-reports',
   reportHour: 9,
@@ -83,7 +87,11 @@ export function locked(fn) {
   try { return fn(); } finally { held = false; release(); }
 }
 
-export const loadConfig = () => ({ ...DEFAULTS, ...readJson(at('config.json'), {}) });
+export const loadConfig = () => {
+  const raw = readJson(at('config.json'), {});
+  if (raw.mergeGapMinutes !== undefined && raw.idleMinutes === undefined) raw.idleMinutes = raw.mergeGapMinutes; // 1.0 name
+  return { ...DEFAULTS, ...raw };
+};
 export const updateConfig = (fn) => locked(() => {
   const raw = readJson(at('config.json'), {});
   raw.links ??= {}; raw.rules ??= [];
