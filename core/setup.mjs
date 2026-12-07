@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { client, REGIONS } from './api.mjs';
 import { deleteKey, getKey, looksLikeKey, setKey } from './secret.mjs';
-import { at, HOME, loadCache, loadConfig, prevMonth, updateCache, updateConfig } from './store.mjs';
+import { at, HOME, launcher, writeLauncher, loadCache, loadConfig, prevMonth, updateCache, updateConfig } from './store.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LABEL = 'dev.gyoza.clockify-agents';
@@ -24,13 +24,13 @@ async function connect(key) {
   throw last;
 }
 
-export function plist(root = ROOT) {
+export function plist() {
   const x = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>${LABEL}</string>
-  <key>ProgramArguments</key><array><string>/bin/sh</string><string>${x(path.join(root, 'cli/run.sh'))}</string><string>tick</string></array>
+  <key>ProgramArguments</key><array><string>/bin/sh</string><string>${x(launcher())}</string><string>tick</string></array>
   <key>StartCalendarInterval</key><dict><key>Minute</key><integer>7</integer></dict>
   <key>RunAtLoad</key><true/>
   <key>ProcessType</key><string>Background</string>
@@ -41,17 +41,26 @@ export function plist(root = ROOT) {
 /**
  * Connects Clockify, schedules the hourly job and installs every platform adapter.
  * Already set up: re-runs without questions (use after moving the folder or updating). --reconfigure asks again.
+ * Without a terminal (from an agent): --clipboard reads the key from the clipboard, so it never appears in a
+ * transcript; --workspace <name|number> and --create-projects / --hold-projects answer the questions.
  */
-export async function setup(platforms = [], { reconfigure = false } = {}) {
+export async function setup(platforms = [], { reconfigure = false, clipboard = false, workspace = null, createProjects = null } = {}) {
   if (mac && /^(Downloads|Desktop|Documents)(\/|$)/.test(path.relative(os.homedir(), ROOT))) {
     throw new Error(`macOS blocks background jobs from reading ${ROOT}. Move this folder somewhere like ~/repos/clockify-agents and run setup there.`);
   }
   let key = getKey(); let found;
   if (key) { try { found = await connect(key); } catch (e) { if (![401, 403].includes(e.status)) throw e; key = null; console.log('The saved API key no longer works.'); } }
   const ask = reconfigure || !found || !loadConfig().workspaceId;
-  if (ask && !process.stdin.isTTY) throw new Error('Run setup in a terminal window: it asks a few questions.');
-  const rl = ask ? readline.createInterface({ input: process.stdin, output: process.stdout }) : null;
+  const tty = process.stdin.isTTY;
+  if (!found && !tty && !(clipboard && mac)) throw new Error('No API key yet. Copy one from Clockify, then run setup with --clipboard (macOS), or run setup in a terminal.');
+  const rl = ask && tty ? readline.createInterface({ input: process.stdin, output: process.stdout }) : null;
+  const question = async (q, fallback) => (rl ? rl.question(q) : fallback);
   try {
+    if (!found && clipboard && !tty) {
+      key = run('pbpaste').stdout.trim();
+      if (!looksLikeKey(key)) throw new Error('The clipboard does not hold a Clockify API key. Copy it again and re-run.');
+      try { found = await connect(key); } catch (e) { if (![401, 403].includes(e.status)) throw e; throw new Error('Clockify did not accept the key on the clipboard. Copy it again and re-run.'); }
+    }
     if (!found && mac) {
       console.log('\nOpening Clockify in your browser. On the Advanced tab: Manage API keys > Generate new, name it "Agents", then click Copy.');
       if (run('open', '-a', 'Google Chrome', KEY_PAGE).status !== 0) run('open', KEY_PAGE);
@@ -67,12 +76,18 @@ export async function setup(platforms = [], { reconfigure = false } = {}) {
 
     if (ask) {
       let ws = found.workspaces.find((w) => w.id === (found.user.activeWorkspace || found.user.defaultWorkspace)) || found.workspaces[0];
-      if (found.workspaces.length > 1) {
+      if (workspace) {
+        ws = found.workspaces[Number(workspace) - 1] || found.workspaces.find((w) => w.name.toLowerCase() === String(workspace).toLowerCase());
+        if (!ws) throw new Error(`No workspace "${workspace}". You have: ${found.workspaces.map((w, i) => `${i + 1}. ${w.name}`).join(', ')}`);
+      } else if (found.workspaces.length > 1 && !rl) {
+        throw new Error(`Several workspaces: ${found.workspaces.map((w, i) => `${i + 1}. ${w.name}`).join(', ')}. Re-run with --workspace "<name>".`);
+      } else if (found.workspaces.length > 1) {
         found.workspaces.forEach((w, i) => console.log(`  ${i + 1}. ${w.name}`));
-        const n = Number(await rl.question(`Workspace number [${found.workspaces.indexOf(ws) + 1}]: `));
+        const n = Number(await question(`Workspace number [${found.workspaces.indexOf(ws) + 1}]: `, ''));
         ws = found.workspaces[n - 1] || ws;
       }
-      const a = (await rl.question('\nWhen a repo matches no Clockify project, create one with the repo name? [y/N] ')).trim().toLowerCase();
+      const a = createProjects !== null ? (createProjects ? 'y' : 'n')
+        : String(await question('\nWhen a repo matches no Clockify project, create one with the repo name? [y/N] ', 'n')).trim().toLowerCase();
       const changed = loadConfig().workspaceId && loadConfig().workspaceId !== ws.id;
       updateConfig((c) => {
         Object.assign(c, { apiBase: found.base, workspaceId: ws.id, userId: found.user.id, onNoMatch: a.startsWith('y') ? 'create' : 'hold' });
@@ -81,8 +96,9 @@ export async function setup(platforms = [], { reconfigure = false } = {}) {
       updateCache((c) => { if (changed) { c.projects = null; c.tagIds = {}; } c.lastReport ||= prevMonth(); });
     }
     const api = client(); await api.tagId(); const projects = await api.projects(0);
-    console.log(`Using workspace ${loadConfig().workspaceId} with ${projects.length} active projects.`);
+    console.log(`Using workspace "${(found.workspaces.find((w) => w.id === loadConfig().workspaceId) || {}).name || loadConfig().workspaceId}" with ${projects.length} active projects.`);
     fs.writeFileSync(at('node-path'), process.execPath);
+    writeLauncher(ROOT);
 
     if (mac) {
       fs.mkdirSync(path.dirname(PLIST), { recursive: true }); fs.writeFileSync(PLIST, plist());

@@ -5,8 +5,11 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { handle, registerActivity, tracking } from '../../core/track.mjs';
-import { allBlocks, at, loadCache, loadConfig, log, updateCache } from '../../core/store.mjs';
+import { allBlocks, at, launcher, loadCache, loadConfig, log, updateCache, writeLauncher } from '../../core/store.mjs';
 import { repoInfo } from '../../core/repo.mjs';
+import { installStatusLine, render, statusLineInstalled, uninstallStatusLine } from './statusline.mjs';
+
+export const statusLine = render;
 
 export const id = 'claude-code';
 export const name = 'Claude Code';
@@ -88,7 +91,12 @@ function startNotice(e) {
 /** Entry point for `run.sh hook claude-code <Hook>`. Must never get in the way of Claude Code. */
 export async function runHook(kind) {
   try {
-    if (!fs.existsSync(at('config.json'))) return;
+    const ready = fs.existsSync(at('config.json'));
+    if (kind === 'SessionStart') {
+      if (ready) writeLauncher(ROOT); // the plugin may have moved with an update
+      else { process.stdout.write(JSON.stringify({ systemMessage: 'Clockify is installed but not connected yet. Run /clockify:setup.' })); return; }
+    }
+    if (!ready) return;
     const e = JSON.parse(fs.readFileSync(0, 'utf8'));
     hook(kind, e);
     if (kind === 'SessionStart' && e.source !== 'compact') {
@@ -110,18 +118,34 @@ export const available = () => !claude('--version').error;
 /** Adds this folder as a plugin marketplace and installs (or refreshes) the plugin for the user. */
 export function install(root = ROOT) {
   if (!available()) return { ok: false, message: 'Claude Code CLI not found, skipped.' };
+  // Running from the installed plugin itself (/clockify:setup): the plugin is there already.
+  if (root.split(path.sep).join('/').includes('/.claude/plugins/')) {
+    const line = loadConfig().statusLine ? applyStatusLine(true) : 'status line badge off';
+    return { ok: true, message: `plugin in place, ${line}.` };
+  }
   const add = claude('plugin', 'marketplace', 'add', root);
   if (add.status !== 0) claude('plugin', 'marketplace', 'update', 'gyoza');
   const listed = (claude('plugin', 'list').stdout || '').includes(PLUGIN);
   const r = listed ? claude('plugin', 'update', PLUGIN) : claude('plugin', 'install', PLUGIN);
+  const line = loadConfig().statusLine ? applyStatusLine(true) : 'status line badge off';
   return r.status === 0
-    ? { ok: true, message: 'Claude Code plugin installed. Restart open Claude Code sessions.' }
+    ? { ok: true, message: `plugin installed, ${line}. Restart open Claude Code sessions.` }
     : { ok: false, message: `Could not install the Claude Code plugin. Run:\n  claude plugin marketplace add "${root}"\n  claude plugin install ${PLUGIN}\n${(r.stderr || '').trim()}` };
 }
 
+/** Turns the badge on or off in ~/.claude/settings.json. Called by setup and when the statusLine setting changes. */
+export function applyStatusLine(on) {
+  try { if (!on) { uninstallStatusLine(); return 'status line badge removed'; } return `status line badge ${installStatusLine(launcher())}`; }
+  catch (e) { return `status line not changed (${e.message})`; }
+}
+
 export function uninstall() {
+  try { uninstallStatusLine(); } catch {}
   if (!available()) return;
   claude('plugin', 'uninstall', PLUGIN); claude('plugin', 'marketplace', 'remove', 'gyoza');
 }
 
-export const checks = () => [[available() && (claude('plugin', 'list').stdout || '').includes(PLUGIN), 'Claude Code plugin installed']];
+export const checks = () => [
+  [available() && (claude('plugin', 'list').stdout || '').includes(PLUGIN), 'Claude Code plugin installed'],
+  [statusLineInstalled(), 'Claude Code status line badge'],
+];

@@ -25,6 +25,7 @@ export const DEFAULTS = {
   reportDir: '~/clockify-reports',
   reportHour: 9,
   notify: true,
+  statusLine: true,         // Clockify badge in the agent's status line
   rules: [],                // [{ match: "github.com/acme/*", projectId, projectName, billable }]
   links: {},                // repoKey -> { projectId, projectName, billable, ignore, auto }
 };
@@ -153,4 +154,28 @@ export function log(msg) {
     if (fs.existsSync(f) && fs.statSync(f).size > 512_000) fs.renameSync(f, `${f}.old`);
     fs.appendFileSync(f, `${new Date().toISOString()} ${msg}\n`, { mode: 0o600 });
   } catch {}
+}
+
+/**
+ * A launcher at a fixed path (~/.clockify-agents/run.sh) that runs whichever install is current.
+ * Plugin managers move the code on every update; the background job and status line point here instead.
+ * `root` is refreshed by setup and by every session start.
+ */
+export const launcher = () => at('run.sh');
+const LAUNCHER = `#!/bin/sh
+# Written by clockify-agents. Runs the current install, wherever it lives (see ./root).
+here=$(dirname "$0")
+root=$(cat "$here/root" 2>/dev/null)
+[ -f "$root/cli/run.sh" ] && exec /bin/sh "$root/cli/run.sh" "$@"
+# Install gone: keep the status line you had, and say so elsewhere.
+[ "$1" = statusline ] && [ -s "$here/statusline-chain" ] && exec /bin/sh -c "$(cat "$here/statusline-chain")"
+[ "$1" = statusline ] && exit 0
+echo "clockify-agents: install not found at '$root'. Run its setup again." >&2
+exit 1
+`;
+export function writeLauncher(root) {
+  fs.mkdirSync(HOME, { recursive: true, mode: 0o700 });
+  const write = (f, s, mode = 0o600) => { if ((() => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } })() !== s) fs.writeFileSync(f, s, { mode }); };
+  write(at('root'), root);
+  write(launcher(), LAUNCHER, 0o700);
 }

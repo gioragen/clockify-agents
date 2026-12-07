@@ -6,7 +6,8 @@ import { allBlocks, DEFAULTS, loadBlocks, loadCache, loadConfig, loadSessions, l
 import { findProject, resolve } from '../core/match.mjs';
 import { repoInfo } from '../core/repo.mjs';
 import { describe, sync } from '../core/sync.mjs';
-import { refreshOff, retitle, tracking } from '../core/track.mjs';
+import { refreshOff, retitle } from '../core/track.mjs';
+import { sessionSummary } from '../core/summary.mjs';
 import { buildReport, hm, markdown, saveReport } from '../core/report.mjs';
 
 let platforms = [];
@@ -34,16 +35,15 @@ const logsTo = (r, repo) => (r.action === 'use' ? `${r.project.name} (via ${r.vi
 
 /** What happens to the current session's time, and why. */
 function sessionView(s) {
-  const cfg = loadConfig(); const repo = repoInfo(s.turn?.cwd || s.cwd || here());
-  const t = tracking(s, repo, cfg);
-  const mine = allBlocks().filter((b) => b.sessionId === s.id && !['ignored', 'skipped'].includes(b.status));
+  const cfg = loadConfig(); const v = sessionSummary(s, here());
+  const last = allBlocks().filter((b) => b.sessionId === s.id && !['ignored', 'skipped'].includes(b.status)).at(-1);
   return {
-    id: s.id, name: s.name || s.title || null,
-    reporting: t.on ? 'on' : 'off',
-    because: t.why === 'session' ? 'set for this session' : `autoStart is "${cfg.autoStart}"${t.r.action === 'hold' ? ' and the repo has no project' : ''}`,
-    project: logsTo(t.r, repo),
-    entryName: mine.length ? describe(mine.at(-1), cfg) : s.name || s.title || `${repo.name}: …`,
-    time: hm(mine.reduce((n, b) => n + b.end - b.start, 0)),
+    id: s.id, name: v.name,
+    reporting: v.on ? 'on' : 'off',
+    because: v.why === 'session' ? 'set for this session' : `autoStart is "${cfg.autoStart}"${v.action === 'hold' ? ' and the repo has no project' : ''}`,
+    project: v.project ? `${v.project} (via ${v.via})` : { ignore: 'not tracked', create: `new project "${v.repo}" on first sync`, hold: 'no project chosen yet' }[v.action],
+    entryName: last ? describe(last, cfg) : v.name || `${v.repo}: …`,
+    time: hm(v.ms),
   };
 }
 
@@ -55,7 +55,7 @@ const SETTINGS = {
   autoStart: (v) => ['linked', 'always', 'never'].includes(v), autoLink: (v) => typeof v === 'boolean', countWaits: (v) => typeof v === 'boolean',
   endOnSessionClose: (v) => typeof v === 'boolean', idleMinutes: (v) => v >= 1 && v <= 240, minMinutes: (v) => v >= 0 && v <= 60, maxSilentMinutes: (v) => v >= 10 && v <= 600,
   describe: (v) => Array.isArray(v) && v.length && v.every((x) => ['commits', 'title', 'branch'].includes(x)), autoRequestsPerHour: (v) => v >= 5 && v <= 5000,
-  reportDir: (v) => typeof v === 'string' && /^[~/]/.test(v), reportHour: (v) => Number.isInteger(v) && v >= 0 && v <= 23, notify: (v) => typeof v === 'boolean',
+  reportDir: (v) => typeof v === 'string' && /^[~/]/.test(v), reportHour: (v) => Number.isInteger(v) && v >= 0 && v <= 23, notify: (v) => typeof v === 'boolean', statusLine: (v) => typeof v === 'boolean',
 };
 
 export const tools = {
@@ -223,6 +223,7 @@ export const tools = {
           minMinutes: { type: 'number', description: 'Shorter blocks are not logged' }, maxSilentMinutes: { type: 'number', description: 'Longer silences are cut out' },
           describe: { type: 'array', items: { type: 'string', enum: ['commits', 'title', 'branch'] }, description: 'First available one becomes the description' },
           autoRequestsPerHour: { type: 'number', description: 'Keep at 20 on the Free plan' }, reportDir: str('Folder for reports'), reportHour: { type: 'number', description: 'Hour on the 1st' }, notify: bool('macOS notification'),
+          statusLine: bool('Show the Clockify badge in the agent status line'),
         },
       },
       addRule: obj({ match: str('Repo key or name, * is a wildcard, e.g. github.com/acme/*'), project: str('Project name or id'), billable: bool('Billable'), ignore: bool('Do not track matching repos') }, ['match']),
@@ -245,9 +246,10 @@ export const tools = {
         if (removeRule || rule) c.rules = c.rules.filter((r) => r.match !== removeRule && r.match !== rule?.match);
         if (rule) c.rules.push(rule);
       });
-      const cfg = loadConfig();
+      const cfg = loadConfig(); const notes = [];
+      if ('statusLine' in next) for (const p of platforms) if (p.applyStatusLine) notes.push(`${p.name}: ${p.applyStatusLine(next.statusLine)}`);
       if (cfg.onNoMatch === 'default' && !cfg.defaultProjectId) throw new Error('Saved, but onNoMatch "default" also needs defaultProject. Until then unmatched time is held.');
-      return Object.fromEntries(Object.keys(DEFAULTS).map((k) => [k, cfg[k]]));
+      return { ...Object.fromEntries(Object.keys(DEFAULTS).map((k) => [k, cfg[k]])), ...(notes.length && { notes }) };
     },
   },
 };
@@ -258,7 +260,7 @@ async function reply({ method, params = {} }) {
   if (method === 'initialize') {
     return {
       protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[0], capabilities: { tools: {} },
-      serverInfo: { name: 'clockify', version: '1.1.0' }, instructions: 'Clockify time tracking for agent sessions. Sessions are logged automatically; use these tools to turn reporting on or off for a session, choose projects, rename entries, change settings and build reports.',
+      serverInfo: { name: 'clockify', version: '1.2.0' }, instructions: 'Clockify time tracking for agent sessions. Sessions are logged automatically; use these tools to turn reporting on or off for a session, choose projects, rename entries, change settings and build reports.',
     };
   }
   if (method === 'ping') return {};

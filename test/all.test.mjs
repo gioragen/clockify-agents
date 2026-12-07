@@ -231,6 +231,27 @@ test('settings: autoStart, autoLink, endOnSessionClose, countWaits', async () =>
   assert.equal((await sync()).error, null);
 });
 
+test('status line: badge per state, chained after the existing one, install and uninstall restore it', async () => {
+  const sl = await import('../platforms/claude-code/statusline.mjs');
+  const plain = (x) => x.replace(/\x1b\[\d+m/g, '');
+  assert.equal(plain(sl.badge({ on: true, action: 'use', project: 'Finance', ms: 65 * M, running: true })), '⏱ Finance 1h05m');
+  assert.equal(plain(sl.badge({ on: true, action: 'hold', ms: 0 })), '⏱ no project 0h00m · /clockify:link');
+  assert.equal(plain(sl.badge({ on: false })), '⏸ Clockify off');
+  const t = Date.now() - 10 * M; handle('UserPromptSubmit', ev('sl', repo, { session_title: 'Badge' }), t);
+  const input = JSON.stringify({ session_id: 'sl', workspace: { current_dir: repo } });
+  assert.equal(plain(sl.render(input, { chain: 'echo GSD', now: t + 5 * M })), 'GSD │ ⏱ koala-inspector 0h05m');
+  assert.equal(sl.render('not json', { chain: 'echo GSD' }), 'GSD', 'a broken input still shows the old line');
+  process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude'); fs.mkdirSync(process.env.CLAUDE_CONFIG_DIR);
+  const f = path.join(process.env.CLAUDE_CONFIG_DIR, 'settings.json');
+  fs.writeFileSync(f, JSON.stringify({ model: 'x', statusLine: { type: 'command', command: 'node gsd.js', padding: 1 } }));
+  assert.equal(sl.installStatusLine('/opt/clockify-agents/run.sh'), 'added after your existing status line');
+  assert.equal(sl.installStatusLine('/opt/clockify-agents/run.sh'), 'already there');
+  const d = JSON.parse(fs.readFileSync(f, 'utf8'));
+  assert.deepEqual([d.model, d.statusLine.command, d.statusLine.padding, store.loadConfig().statusLineChain], ['x', '/bin/sh "/opt/clockify-agents/run.sh" statusline', 1, 'node gsd.js']);
+  sl.uninstallStatusLine(); assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).statusLine.command, 'node gsd.js');
+  delete process.env.CLAUDE_CONFIG_DIR; handle('Stop', ev('sl'), t + 6 * M); handle('SessionEnd', ev('sl'), t + 6 * M); await sync();
+});
+
 test('report runs once, on the 1st after the set hour, and waits for unsent time', async () => {
   const at = (...a) => new Date(...a).getTime();
   const add = (s, e, description) => db.entries.push({ id: `r${db.entries.length}`, start: new Date(s).toISOString(), end: new Date(e).toISOString(), description, projectId: 'pf', tagIds: ['t1'], billable: false });

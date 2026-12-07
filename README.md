@@ -7,16 +7,27 @@ Log AI agent work to [Clockify](https://clockify.me) automatically. Each agent s
 
 Node 20+, no dependencies. macOS, Linux.
 
-## Install
+## Install (Claude Code plugin)
+
+In Claude Code:
+
+```
+/plugin marketplace add gioragen/clockify-agents
+/plugin install clockify@gyoza
+/clockify:setup
+```
+
+`/clockify:setup` opens Clockify's API key page. Copy a new key, say so, and setup reads it from the clipboard itself, so the key never shows up in the conversation. It is stored in the macOS Keychain. Setup then schedules an hourly sync and adds the status line badge. Restart other open sessions afterwards.
+
+<details><summary>Without the plugin manager (git clone)</summary>
 
 ```sh
 git clone https://github.com/gioragen/clockify-agents ~/repos/clockify-agents
 sh ~/repos/clockify-agents/cli/run.sh setup
 ```
 
-Setup asks for a Clockify API key (Clockify → Preferences → Advanced → Manage API keys) and stores it in the macOS Keychain (`~/.clockify-agents/api-key` on Linux). It then schedules an hourly sync and installs the Claude Code plugin. Restart open Claude Code sessions afterwards.
-
-Keep the folder outside Downloads, Desktop and Documents: macOS blocks background jobs there. If you move or update it, run `setup` again (no questions the second time; `--reconfigure` asks again).
+Run setup in a terminal: it asks for the key and installs the plugin from that folder. Keep the folder outside Downloads, Desktop and Documents (macOS blocks background jobs there). On Linux the key goes to `~/.clockify-agents/api-key`.
+</details>
 
 ## Use in Claude Code
 
@@ -24,6 +35,7 @@ Tracking is automatic. You can also ask in plain words ("don't log this session"
 
 | Command | Does |
 | --- | --- |
+| `/clockify:setup` | Connect Clockify, or refresh after an update |
 | `/clockify:status` | Is this session reported, project, entry name, time today |
 | `/clockify:track on\|off\|auto` | Report this session or not. `on` also sends its earlier time |
 | `/clockify:track name <text>` | Entry name for this session (default: session name) |
@@ -46,8 +58,17 @@ Tracking is automatic. You can also ask in plain words ("don't log this session"
 | `minMinutes` | `1` | Shorter entries are dropped |
 | `billable` | `false` | Default billable flag (can be set per project link) |
 | `autoRequestsPerHour` | `20` | Background API budget. Clockify Free allows 30/hour |
+| `statusLine` | `true` | Clockify badge in the Claude Code status line |
 
 Stored in `~/.clockify-agents/config.json`.
+
+## Status line badge
+
+```
+<your existing status line> │ ⏱ Koala Inspector 1h12m
+```
+
+Green while the agent works. `⏸ Clockify off` when the session is not reported, `⏱ no project` when it needs `/clockify:link`. Claude Code allows one status line, so setup keeps yours and puts the badge after it; `/clockify:settings statusline off` puts yours back. A backup of your settings is kept at `~/.claude/settings.json.clockify-backup`.
 
 ## How it works
 
@@ -56,6 +77,7 @@ Stored in `~/.clockify-agents/config.json`.
 - **Project:** session choice → repo link → your rules → name match → `onNoMatch`. Repo links are keyed by git remote, so all worktrees share one.
 - **Name:** the session name. Renaming the session renames the entry, unless you edited it in Clockify.
 - **Sync:** finished entries are sent in the background, tagged `claude-code`. Clockify allows one running timer, so entries are never left running, and a timer you started yourself is never touched.
+- **Updates:** the plugin moves on every update, so the hourly job and status line call `~/.clockify-agents/run.sh`, which follows the current install.
 - **Privacy:** only timestamps are read. Prompts and code are never sent. The API key is only sent to `*.clockify.me`.
 
 ## Use with other MCP clients
@@ -74,7 +96,7 @@ Automatic session tracking needs a platform adapter. Only Claude Code has one to
 core/                  platform-neutral: Clockify API, tracker, project matching, sync, report, setup
 mcp/server.mjs         MCP server (any client)
 platforms/claude-code/ hooks, slash commands, adapter (hook payload → tracker event)
-cli/                   run.sh + main.mjs: setup | doctor | sync | report | mcp | uninstall
+cli/                   run.sh + main.mjs: setup | doctor | sync | report | statusline | mcp | uninstall
 .claude-plugin/        Claude Code plugin and marketplace manifests
 ```
 
