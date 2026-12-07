@@ -270,6 +270,22 @@ test('report runs once, on the 1st after the set hour, and waits for unsent time
   store.patchBlock(b, { status: 'ignored' });
 });
 
+test('picker: a repo pick replaces an earlier session choice, so the session reports to it', async () => {
+  await tools.configure.run({ set: { autoStart: 'linked', autoLink: false } });
+  const dir = path.join(tmp, 'picker'); fs.mkdirSync(dir); git(dir, 'init', '-q'); git(dir, 'remote', 'add', 'origin', 'git@github.com:acme/picker.git');
+  handle('UserPromptSubmit', ev('pick', dir), Date.now() - 2 * M);
+  await tools.choose_project.run({ session: 'pick', scope: 'session', ignore: true }); // the old picker's "Do not log this session"
+  const cli = new URL('../cli/main.mjs', import.meta.url).pathname;
+  const session = (...a) => JSON.parse(execFileSync(process.execPath, [cli, 'session', 'pick', ...a], { env: process.env, stdio: ['ignore', 'pipe', 'inherit'] }).toString());
+  assert.equal(session().on, false);
+  const v = session('project', 'pf');
+  assert.deepEqual([v.on, v.project, v.repoProject, v.override], [true, 'Finance', 'Finance', null]);
+  assert.equal(store.loadConfig().links['github.com/acme/picker'].projectName, 'Finance', 'first pick links the repo');
+  const none = session('project', 'none');
+  assert.deepEqual([none.on, none.repoProject], [false, 'Finance'], 'None stops this session, the repo keeps its project');
+  await tools.configure.run({ set: { autoStart: 'always', autoLink: true } });
+});
+
 test('parallel hooks do not lose updates', async () => {
   const cli = new URL('../cli/main.mjs', import.meta.url).pathname;
   const run = (kind, e) => new Promise((r) => { const p = spawn(process.execPath, [cli, 'hook', kind], { stdio: ['pipe', 'pipe', 'inherit'], env: process.env }); p.on('exit', r); p.stdin.end(JSON.stringify(e)); });

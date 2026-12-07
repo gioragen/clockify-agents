@@ -45,6 +45,8 @@ try {
         const s = loadSession(id); const linked = loadConfig().links[repoInfo(s.cwd || process.cwd()).key];
         const scope = rest.includes('--repo') ? 'repo' : rest.includes('--session') ? 'session' : linked && !linked.ignore ? 'session' : 'repo';
         await tools.choose_project.run({ session: id, scope, ...(target === 'ignore' ? { ignore: true } : { project: target }) });
+        // A repo pick is what this session reports to as well: drop its own earlier choice, which would win over the link.
+        if (scope === 'repo') locked(() => { const x = readJson(sessionFile(id)); delete x.override; writeJson(sessionFile(id), x); });
         await tools.track.run({ session: id, reset: true }); // a project was chosen: follow it
       }
     } else if (action) throw new Error(`Unknown session action ${action}`);
