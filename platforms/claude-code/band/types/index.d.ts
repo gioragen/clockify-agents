@@ -9,6 +9,8 @@ export type Clock = {
   name: string | null
   ms: number
   running: boolean
+  /** An entry is being recorded now, so it can be cancelled. */
+  recording?: boolean
   track: boolean | null
   override: string | null
   repoProject: string | null

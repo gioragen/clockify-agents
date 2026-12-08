@@ -68,13 +68,13 @@ Stored in `~/.clockify-agents/config.json`.
 One row above the prompt, in the desktop app and the terminal:
 
 ```
-◔ [Project: None ▾] [✕]                                   repo not linked yet
-◔ [■ Stop] [Project: Koala Inspector ▾] 1h12m Fix login [✕]   linked
+◔ [Project: None ▾]                                                 [✕]   repo not linked yet
+◔ [■ Stop] [Cancel] [Project: Koala Inspector ▾] 1h12m Fix login    [✕]   linked
 ```
 
 - **Not linked:** only the picker, starting at **None**. Pick a project to link the repo and start this session from its start. Leave it at None, or press **✕**, and nothing is logged.
-- **Linked:** **Start/Stop** for this session, from now on. The picker changes this session's project only.
-- **✕** hides the row in this session; `/clockify-band` brings it back. The mark is blue while reporting, grey when not. It refreshes every 30 seconds and after each turn, and needs the `clockify` plugin set up.
+- **Linked:** **Start/Stop** for this session, from now on. **Cancel** (while recording) drops the entry in progress, so it never reaches Clockify, and stops the session. The picker changes this session's project only.
+- **✕**, always at the right end, hides the row in this session; `/clockify-band` brings it back. The mark is blue while reporting, grey when not. It refreshes every 30 seconds and after each turn, and needs the `clockify` plugin set up.
 
 ## Status line badge
 

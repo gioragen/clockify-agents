@@ -1,11 +1,11 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Clock } from '../types'
 
 // Clockify above the prompt, one row per session. Without a project: a picker (None first); picking one links an
-// unlinked repo and starts this session. With a project: Start/Stop, the picker, time and entry name.
-// ✕ hides the row for this session only; /clockify-band shows it again. All state and every change go through the clockify-agents launcher:
+// unlinked repo and starts this session. With a project: Start/Stop, Cancel while recording, the picker, time and entry name.
+// ✕, always at the right end, hides the row for this session only; /clockify-band shows it again. All state and every change go through the clockify-agents launcher:
 // ~/.clockify-agents/run.sh session <id> [action...], which prints the session's state as JSON.
 const clock = atom({ plugin: 'clockify-band', key: 'clock' } as const, null, { shape: 'clock-1' })
 const isHidden = atom({ plugin: 'clockify-band', key: 'isHidden' } as const, false)
@@ -112,31 +112,39 @@ export const register: Register = on => {
       />
     )
     const icon = e.surface !== 'terminal' && 'Svg' in els
-      ? <els.Svg source={mark(c.on)} alt={c.on ? 'Clockify: reporting' : 'Clockify: not reported'} width={14} height={14} />
-      : <Text color={c.on ? 'cyan' : undefined} dimColor={!c.on}>◔</Text>
+      ? <els.Svg key="icon" source={mark(c.on)} alt={c.on ? 'Clockify: reporting' : 'Clockify: not reported'} width={14} height={14} />
+      : <Text key="icon" color={c.on ? 'cyan' : undefined} dimColor={!c.on}>◔</Text>
 
     const pick = projectOptions(c)
     const picker = (
       <Select key="project" label="Project" options={pick.options} value={pick.value} onSelect={value => void refresh($, ['project', value])} />
     )
-    if (!c.project) {
-      return (
-        <Box flexDirection="row" gap={1}>
-          {icon}
-          {picker}
-          {hide}
-        </Box>
-      )
-    }
-    return (
+    // The row's own controls grow to fill it, so ✕ stays at the right end whatever is shown.
+    const row = (...items: RenderChildren[]) => (
       <Box flexDirection="row" gap={1}>
-        {icon}
-        <Button key="toggle" label={c.on ? '■ Stop' : '▶ Start'} onPress={() => void refresh($, [c.on ? 'stop' : 'start'])} />
-        {picker}
-        {c.ms > 0 && <Text dimColor={!c.on}>{hm(c.ms)}</Text>}
-        {c.name && <Text dimColor>{c.name}</Text>}
+        <Box flexDirection="row" gap={1} flexGrow={1}>
+          {items}
+        </Box>
         {hide}
       </Box>
+    )
+    if (!c.project) return row(icon, picker)
+    return row(
+      icon,
+      <Button key="toggle" label={c.on ? '■ Stop' : '▶ Start'} onPress={() => void refresh($, [c.on ? 'stop' : 'start'])} />,
+      c.recording && (
+        <Button
+          key="cancel"
+          label="Cancel"
+          onPress={() => {
+            void refresh($, ['cancel'])
+            $.ui.toast('Recording cancelled: nothing from it goes to Clockify.')
+          }}
+        />
+      ),
+      picker,
+      c.ms > 0 && <Text key="time" dimColor={!c.on}>{hm(c.ms)}</Text>,
+      c.name && <Text key="name" dimColor>{c.name}</Text>,
     )
   })
 }

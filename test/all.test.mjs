@@ -236,6 +236,20 @@ test('a session starts when created; one with no agent response leaves no trace'
   assert.equal(db.entries.length, n + 2, 'born and slow only');
 });
 
+test('cancel drops the recording in progress and stops; earlier entries stay', async () => {
+  const t = Date.now() - 300 * M; const n = db.entries.length;
+  handle('SessionStart', ev('cx', repo, { source: 'startup' }), t); handle('UserPromptSubmit', ev('cx'), t + 1 * M); handle('Stop', ev('cx'), t + 5 * M);
+  handle('UserPromptSubmit', ev('cx'), t + 60 * M); handle('Stop', ev('cx'), t + 70 * M); handle('UserPromptSubmit', ev('cx'), t + 72 * M);
+  assert.equal((await tools.track.run({ session: 'cx' })).reporting, 'on');
+  const v = await tools.track.run({ session: 'cx', cancel: true });
+  assert.equal(v.reporting, 'off');
+  handle('Stop', ev('cx'), t + 75 * M); handle('SessionEnd', ev('cx'), t + 75 * M);
+  await sync();
+  const sent = db.entries.slice(n); assert.equal(sent.length, 1, 'only the finished first entry');
+  assert.equal((Date.parse(sent[0].end) - Date.parse(sent[0].start)) / M, 5);
+  assert.ok(of('cx').some((b) => b.status === 'skipped' && b.reason === 'cancelled'));
+});
+
 test('settings: autoStart is decided when a session is created; auto-stop; countWaits', async () => {
   const set = (x) => tools.configure.run({ set: x });
   await set({ autoStart: false }); quick('never', repo, 30); assert.equal(of('never')[0].off, 'stopped');

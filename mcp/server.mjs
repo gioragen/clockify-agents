@@ -6,7 +6,7 @@ import { allBlocks, DEFAULTS, loadBlocks, loadCache, loadConfig, loadSessions, l
 import { findProject, resolve } from '../core/match.mjs';
 import { repoInfo } from '../core/repo.mjs';
 import { describe, sync } from '../core/sync.mjs';
-import { refreshOff, retitle, setTracking, tracking } from '../core/track.mjs';
+import { cancelRecording, refreshOff, retitle, setTracking, tracking } from '../core/track.mjs';
 import { sessionSummary } from '../core/summary.mjs';
 import { buildReport, hm, markdown, saveReport } from '../core/report.mjs';
 
@@ -89,11 +89,13 @@ export const tools = {
     schema: obj({
       enabled: bool('true starts reporting now, false stops it now; time already recorded is kept as it is'),
       reset: bool('Forget the manual start/stop and follow autoStart again'),
+      cancel: bool('Cancel the recording in progress: its entry is dropped, never sent to Clockify, and the session stops. Only when the user asked'),
       name: str('Entry name for this session. Empty string goes back to the session name'),
       session: str('Session id. Default: the running session in this folder'),
     }),
-    async run({ enabled, reset, name, session }) {
+    async run({ enabled, reset, cancel, name, session }) {
       const cur = currentSession(session);
+      if (cancel) cancelRecording(cur.id);
       if (enabled === true && tracking(cur, cur.turn?.repo || repoInfo(cur.cwd || here())).r.action !== 'use') {
         throw new Error('This session has no project, so it cannot start. Choose one first (choose_project); the first pick for a repo links it.');
       }
@@ -267,7 +269,7 @@ async function reply({ method, params = {} }) {
   if (method === 'initialize') {
     return {
       protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[0], capabilities: { tools: {} },
-      serverInfo: { name: 'clockify', version: '2.0.0' }, instructions: 'Clockify time tracking for agent sessions. Sessions are logged automatically; use these tools to turn reporting on or off for a session, choose projects, rename entries, change settings and build reports.',
+      serverInfo: { name: 'clockify', version: '2.1.0' }, instructions: 'Clockify time tracking for agent sessions. Sessions are logged automatically; use these tools to turn reporting on or off for a session, choose projects, rename entries, change settings and build reports.',
     };
   }
   if (method === 'ping') return {};

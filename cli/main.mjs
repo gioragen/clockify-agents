@@ -11,7 +11,7 @@ const USAGE = `Usage: sh cli/run.sh <command>
   sync                    send finished time now
   report [YYYY-MM]        build a monthly report (default: last month)
   mcp                     run the MCP server on stdio
-  session <id> [action]   one session's state as JSON; actions: start | stop | auto | name <text> |
+  session <id> [action]   one session's state as JSON; actions: start | stop | cancel | auto | name <text> |
                           project <name|id|none> [--repo|--session] (the first pick for a repo links it)
   statusline              status line with the Clockify badge (reads the status line JSON on stdin)
   uninstall               remove the background job, plugins and saved key`;
@@ -26,11 +26,12 @@ try {
     const fs = await import('node:fs');
     process.stdout.write(platform(args[0] || 'claude-code').statusLine(fs.readFileSync(0, 'utf8')));
   } else if (cmd === 'session') {
-    // session <id> [start|stop|auto | name <text> | project <name|id|none> [--repo|--session]]  -> JSON, for UIs like the desktop band
+    // session <id> [start|stop|cancel|auto | name <text> | project <name|id|none> [--repo|--session]]  -> JSON, for UIs like the desktop band
     const [id, action, ...rest] = args;
     const { tools } = await import('../mcp/server.mjs'); const { sessionSummary, loadSession } = await import('../core/summary.mjs');
     if (['start', 'stop', 'on', 'off'].includes(action)) await tools.track.run({ session: id, enabled: ['start', 'on'].includes(action) });
     else if (action === 'auto') await tools.track.run({ session: id, reset: true });
+    else if (action === 'cancel') await tools.track.run({ session: id, cancel: true });
     else if (action === 'name') await tools.track.run({ session: id, name: rest.join(' ') });
     else if (action === 'project') {
       // project <name|id>: an unlinked repo's first pick links it; once linked, a pick is this session's only.

@@ -4,9 +4,9 @@ const BAND = { plugin: 'clockify-band', component: 'AbovePrompt', props: { hasSu
 const PROJECTS = [{ id: 'k', name: 'Koala Inspector' }, { id: 'f', name: 'Finance' }]
 const LINKED = {
   on: true, why: 'autoStart', action: 'use', repo: 'koala', project: 'Koala Inspector', via: 'link',
-  name: 'Fix login', ms: 65 * 60_000, running: true, track: null, override: null, repoProject: 'Koala Inspector', projects: PROJECTS,
+  name: 'Fix login', ms: 65 * 60_000, running: true, recording: true, track: null, override: null, repoProject: 'Koala Inspector', projects: PROJECTS,
 }
-const UNLINKED = { ...LINKED, on: false, why: 'no project', action: 'hold', project: null, via: null, ms: 0, repoProject: null }
+const UNLINKED = { ...LINKED, on: false, recording: false, why: 'no project', action: 'hold', project: null, via: null, ms: 0, repoProject: null }
 type Option = { value: string; label: string }
 const options = (el: any) => el?.props.options as Option[]
 const ok = (state: object) => ({ value: { exitCode: 0, stdout: JSON.stringify(state), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } as any })
@@ -65,6 +65,29 @@ test('linked: Start/Stop, time and name; ✕ hides it for this session', async (
   expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('▶ Start')
   await ui.press({ key: 'hide' })
   expect(await ui.find({ type: 'Button', key: 'toggle' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('Cancel drops the recording and stops; ✕ is last in the row', async ($, on) => {
+  const runs: string[][] = []
+  on('env.get', () => ({ value: '/home/me' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('process.run', (_, e) => {
+    runs.push([...e.argv])
+    return ok(e.argv[4] === 'cancel' ? { ...LINKED, on: false, why: 'stopped', recording: false, ms: 0 } : LINKED)
+  })
+  await $.command.run({ command: 'clockify-band' } as any)
+  await $.command.run({ command: 'clockify-band' } as any)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  const row = (await ui.drawn()) as any
+  expect(row.children.length).toBe(2)
+  expect(row.children[0].props.flexGrow).toBe(1)
+  expect(row.children[1].props.key).toBe('hide')
+  await ui.press({ key: 'cancel' })
+  expect(runs.at(-1)?.slice(4)).toEqual(['cancel'])
+  expect(await ui.find({ type: 'Button', key: 'cancel' })).toBeUndefined()
+  expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('▶ Start')
   await ui.unmount()
 })
 

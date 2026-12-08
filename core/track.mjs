@@ -212,6 +212,24 @@ export function setTracking(id, on, now = Date.now()) {
   });
 }
 
+/**
+ * Cancels the recording in progress: the current entry and the turn's time so far are dropped, never sent to Clockify,
+ * and the session stops (Start begins a new entry). Earlier, finished entries are kept.
+ */
+export function cancelRecording(id, now = Date.now()) {
+  return locked(() => {
+    const s = load(id);
+    if (s.isNew) throw new Error(`Unknown session ${id}.`);
+    if (s.turn) { if (s.waitSince) clearWait(s); s.waits = []; s.subagents = 0; s.turn = { ...s.turn, start: now }; }
+    const b = s.blockId && recent().find((x) => x.id === s.blockId);
+    if (b?.status === 'open') patchBlock(b, { status: 'skipped', reason: 'cancelled' });
+    s.blockId = null;
+    s.track = false;
+    save(s);
+    return s;
+  });
+}
+
 /** Closes blocks nobody is adding to, and turns whose session died without saying goodbye. */
 export function sweep(now = Date.now()) {
   const cfg = loadConfig();

@@ -9,7 +9,8 @@ export const hm = (ms) => `${Math.floor(ms / 3_600_000)}h ${String(Math.floor((m
 export const loadSession = (id) => (id && readJson(sessionFile(id), null)) || { id };
 
 /**
- * -> { on, why, action, project, suggestions, name, ms, running }
+ * -> { on, why, action, project, suggestions, name, ms, running, recording }
+ * recording = an entry is being recorded now (it can be cancelled).
  * ms includes the turn in progress, so the number moves while the agent works.
  */
 export function sessionSummary(s, cwd, now = Date.now()) {
@@ -28,5 +29,6 @@ export function sessionSummary(s, cwd, now = Date.now()) {
     on: t.on, why: t.why, action: t.r.action, repo: repo.name,
     project: t.r.project?.name || null, via: t.r.via || null, suggestions: t.r.suggestions || [],
     name: s.name || s.title || null, ms, running: !!s.turn,
+    recording: t.on && (!!s.turn || blocks.some((b) => b.id === s.blockId && b.status === 'open')),
   };
 }
