@@ -80,6 +80,7 @@ test('Cancel drops the recording and stops; ✕ is last in the row', async ($, o
   await $.command.run({ command: 'clockify-band' } as any)
 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  expect((await ui.find({ type: 'Svg' }))?.props.source).toContain('#03A9F4')
   const row = (await ui.drawn()) as any
   expect(row.children.length).toBe(2)
   expect(row.children[0].props.flexGrow).toBe(1)
@@ -87,6 +88,7 @@ test('Cancel drops the recording and stops; ✕ is last in the row', async ($, o
   await ui.press({ key: 'cancel' })
   expect(runs.at(-1)?.slice(4)).toEqual(['cancel'])
   expect(await ui.find({ type: 'Button', key: 'cancel' })).toBeUndefined()
+  expect((await ui.find({ type: 'Svg' }))?.props.source).toContain('#9AA0A6')
   expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('▶ Start')
   await ui.unmount()
 })
