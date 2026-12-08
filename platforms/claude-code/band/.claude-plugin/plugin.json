@@ -1,6 +1,6 @@
 {
   "name": "clockify-band",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "description": "Clockify row above the prompt: project picker, Start/Stop and session time",
   "types": "./types/index.d.ts",
   "author": {

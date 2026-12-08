@@ -83,6 +83,7 @@ test('Cancel drops the recording and stops; ✕ is last in the row', async ($, o
   expect((await ui.find({ type: 'Svg' }))?.props.source).toContain('#03A9F4')
   const row = (await ui.drawn()) as any
   expect(row.children.length).toBe(2)
+  expect((await ui.find({ type: 'Text', text: 'Fix login' }))?.props.maxLines).toBe(1)
   expect(row.children[0].props.flexGrow).toBe(1)
   expect(row.children[1].props.key).toBe('hide')
   await ui.press({ key: 'cancel' })

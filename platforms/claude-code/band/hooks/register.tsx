@@ -121,8 +121,8 @@ export const register: Register = on => {
     )
     // The row's own controls grow to fill it, so ✕ stays at the right end whatever is shown.
     const row = (...items: RenderChildren[]) => (
-      <Box flexDirection="row" gap={1}>
-        <Box flexDirection="row" gap={1} flexGrow={1}>
+      <Box flexDirection="row" flexWrap="nowrap" gap={1}>
+        <Box flexDirection="row" flexWrap="nowrap" gap={1} flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden">
           {items}
         </Box>
         {hide}
@@ -144,7 +144,12 @@ export const register: Register = on => {
       ),
       picker,
       c.ms > 0 && <Text key="time" dimColor={!c.on}>{hm(c.ms)}</Text>,
-      c.name && <Text key="name" dimColor>{c.name}</Text>,
+      // The entry name gives way first: one line, cut with an ellipsis, so the row never wraps.
+      c.name && (
+        <Box key="name" flexShrink={1} minWidth={0}>
+          <Text dimColor wrap="truncate-end" maxLines={1}>{c.name}</Text>
+        </Box>
+      ),
     )
   })
 }
