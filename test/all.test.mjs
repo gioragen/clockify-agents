@@ -51,6 +51,8 @@ before(async () => {
     if (i >= 0 && req.method === 'DELETE') { db.entries.splice(i, 1); return send(204); }
     send(404, { message: 'not found' });
   });
+  // Never close idle keep-alive sockets: a close racing the client's reuse of one was a flaky ECONNRESET.
+  server.keepAliveTimeout = 0;
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   db.projects.push({ id: 'p1', name: 'koala-inspector' });
   store.updateConfig((c) => Object.assign(c, {
@@ -62,7 +64,7 @@ before(async () => {
   git(repo, 'init', '-q', '-b', 'main'); git(repo, 'config', 'user.email', 'g@x.y'); git(repo, 'config', 'user.name', 'g');
   git(repo, 'remote', 'add', 'origin', 'git@github.com:Gyoza/koala-inspector.git'); git(repo, 'commit', '-q', '--allow-empty', '-m', 'old', '--date', '2020-01-01T00:00:00Z');
 });
-after(() => { server.close(); fs.rmSync(tmp, { recursive: true, force: true }); });
+after(() => { server.closeAllConnections(); server.close(); fs.rmSync(tmp, { recursive: true, force: true }); });
 
 const ev = (id, cwd = repo, x = {}) => ({ session_id: id, cwd, ...x });
 const of = (id) => store.allBlocks().filter((b) => b.sessionId === id);
