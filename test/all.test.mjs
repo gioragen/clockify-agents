@@ -333,8 +333,9 @@ test('badge: the first pick links the repo and starts the session; start and sto
   assert.deepEqual([session('pick', 'stop').on, session('pick', 'start').on], [false, true]);
   handle('SessionStart', ev('pick2', dir, { source: 'startup' })); handle('UserPromptSubmit', ev('pick2', dir));
   assert.deepEqual([session('pick2').on, session('pick2').project], [true, 'Finance'], 'the next session in the repo starts by itself');
-  const other = session('pick2', 'project', 'p1'); assert.deepEqual([other.project, other.repoProject], ['koala-inspector', 'Finance'], 'later picks are this session only');
-  assert.equal(session('pick2', 'project', 'none').project, 'Finance', 'none goes back to the repo project');
+  assert.throws(() => session('pick2', 'project', 'p1'), /already has a project/, 'the band cannot change a project once there is one');
+  await tools.choose_project.run({ session: 'pick2', scope: 'session', project: 'p1' });
+  assert.deepEqual([session('pick2').project, session('pick2').repoProject], ['koala-inspector', 'Finance'], 'asked in chat: this session only');
   for (const id of ['pick', 'pick2']) { handle('Stop', ev(id, dir)); handle('SessionEnd', ev(id, dir)); }
 });
 

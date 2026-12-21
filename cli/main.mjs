@@ -41,9 +41,13 @@ try {
       const { loadConfig, locked, readJson, sessionFile, writeJson } = await import('../core/store.mjs');
       const { repoInfo } = await import('../core/repo.mjs');
       const dropOwn = () => locked(() => { const x = readJson(sessionFile(id)); delete x.override; writeJson(sessionFile(id), x); });
+      // The band only offers a pick while the session has no project: a running session, or a repo with a project,
+      // changes project only when asked in chat (the choose_project tool).
+      const cur = loadSession(id);
+      if (sessionSummary(cur, cur.cwd || process.cwd()).project) throw new Error('This session already has a project; change it in chat with /clockify:link.');
       if (target === 'none') dropOwn();
       else {
-        const s = loadSession(id); const linked = loadConfig().links[repoInfo(s.cwd || process.cwd()).key];
+        const s = cur; const linked = loadConfig().links[repoInfo(s.cwd || process.cwd()).key];
         const scope = rest.includes('--repo') ? 'repo' : rest.includes('--session') ? 'session' : linked && !linked.ignore ? 'session' : 'repo';
         // A repo pick is what this session reports to as well: drop its own earlier choice, which would win over the link.
         if (scope === 'repo') dropOwn();

@@ -33,13 +33,12 @@ test('unlinked: a picker with None first; picking a project starts the session',
   await ui.select({ key: 'project', value: 'f' })
   expect(runs.at(-1)?.slice(4)).toEqual(['project', 'f'])
   expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('■ Stop')
-  const after = await ui.find({ type: 'Select', key: 'project' })
-  expect(after?.props.value).toBe('f')
-  expect(options(after).some(o => o.value === 'none')).toBe(false)
+  expect(await ui.find({ type: 'Select', key: 'project' })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: 'Finance' }))?.text).toBe('Finance')
   await ui.unmount()
 })
 
-test('linked: Start/Stop, time and name; ✕ hides it for this session', async ($, on) => {
+test('linked: Start/Stop, project as text, time and name; ✕ hides it for this session', async ($, on) => {
   const runs: string[][] = []
   on('env.get', () => ({ value: '/home/me' }))
   on('session.id', () => ({ value: 's1' }))
@@ -53,6 +52,7 @@ test('linked: Start/Stop, time and name; ✕ hides it for this session', async (
   for (const surface of ['desktop', 'terminal'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface } as any)
     expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('■ Stop')
+    expect(await ui.find({ type: 'Select', key: 'project' })).toBeUndefined()
     expect((await ui.find({ type: 'Text', text: '1:05:00' }))?.text).toBe('1:05:00')
     if (surface === 'desktop') expect((await ui.find({ type: 'Svg' }))?.props.alt).toBe('Clockify: reporting')
     else expect((await ui.find({ type: 'Text', text: /◔/ }))?.text).toBe('◔')
