@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 const BAND = { plugin: 'clockify-band', component: 'AbovePrompt', props: { hasSurvey: false } } as const
 const PROJECTS = [{ id: 'k', name: 'Koala Inspector' }, { id: 'f', name: 'Finance' }]
@@ -45,7 +45,7 @@ test('linked: Start/Stop, time and name; ✕ hides it for this session', async (
   on('session.id', () => ({ value: 's1' }))
   on('process.run', (_, e) => {
     runs.push([...e.argv])
-    return ok(e.argv[4] === 'stop' ? { ...LINKED, on: false, why: 'stopped' } : LINKED)
+    return ok(e.argv[4] === 'stop' ? { ...LINKED, on: false, live: false, why: 'stopped' } : { ...LINKED, live: false })
   })
   await $.command.run({ command: 'clockify-band' } as any)
   await $.command.run({ command: 'clockify-band' } as any)
@@ -53,7 +53,7 @@ test('linked: Start/Stop, time and name; ✕ hides it for this session', async (
   for (const surface of ['desktop', 'terminal'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface } as any)
     expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('■ Stop')
-    expect((await ui.find({ type: 'Text', text: '1h05m' }))?.text).toBe('1h05m')
+    expect((await ui.find({ type: 'Text', text: '1:05:00' }))?.text).toBe('1:05:00')
     if (surface === 'desktop') expect((await ui.find({ type: 'Svg' }))?.props.alt).toBe('Clockify: reporting')
     else expect((await ui.find({ type: 'Text', text: /◔/ }))?.text).toBe('◔')
     await ui.unmount()
@@ -91,6 +91,20 @@ test('Cancel drops the recording and stops; ✕ is last in the row', async ($, o
   expect(await ui.find({ type: 'Button', key: 'cancel' })).toBeUndefined()
   expect((await ui.find({ type: 'Svg' }))?.props.source).toContain('#9AA0A6')
   expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('▶ Start')
+  await ui.unmount()
+})
+
+test('the time counts up every second while live', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  on('env.get', () => ({ value: '/home/me' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('process.run', () => ok({ ...LINKED, live: true }))
+  await $.command.run({ command: 'clockify-band' } as any)
+  await $.command.run({ command: 'clockify-band' } as any)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  expect((await ui.find({ type: 'Text', text: /^\d+:\d\d:\d\d$/ }))?.text).toBe('1:05:00')
+  await clock.advance(3_000)
+  expect((await ui.find({ type: 'Text', text: /^\d+:\d\d:\d\d$/ }))?.text).toBe('1:05:03')
   await ui.unmount()
 })
 

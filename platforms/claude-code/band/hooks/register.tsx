@@ -10,8 +10,17 @@ import type { Clock } from '../types'
 const clock = atom({ plugin: 'clockify-band', key: 'clock' } as const, null, { shape: 'clock-1' })
 const isHidden = atom({ plugin: 'clockify-band', key: 'isHidden' } as const, false)
 const error = atom({ plugin: 'clockify-band', key: 'error' } as const, null)
+/** The clock, ticked every second while the entry is live, so the time counts up between refreshes. */
+const now = atom({ plugin: 'clockify-band', key: 'now' } as const, 0)
 
-const hm = (ms: number) => `${Math.floor(ms / 3_600_000)}h${String(Math.floor((ms % 3_600_000) / 60_000)).padStart(2, '0')}m`
+const two = (n: number) => String(n).padStart(2, '0')
+/** H:MM:SS, as Clockify's own timer shows it. */
+const hms = (ms: number) => {
+  const sec = Math.floor(Math.max(0, ms) / 1000)
+  return `${Math.floor(sec / 3600)}:${two(Math.floor((sec % 3600) / 60))}:${two(sec % 60)}`
+}
+/** The entry's length now: what the last refresh said, plus the time since, while it is live. */
+const elapsed = (c: Clock, t: number) => c.ms + (c.live && c.at && t > c.at ? t - c.at : 0)
 
 /** Clockify's own logo mark, without its square; grey when the session is not reported. Terminal has no SVG. */
 function mark(on: boolean) {
@@ -29,6 +38,21 @@ function projectOptions(c: Clock) {
 }
 
 let busy = false
+let ticking = false
+
+/** Ticks `now` every second while the entry is live; started by the first refresh. */
+function tick($: EngineInterface) {
+  if (ticking) return
+  ticking = true
+  $.clock.every(1_000, () => {
+    void (async () => {
+      const c = await read($, clock)
+      if (!c?.live) return
+      const t = await $.clock.now()
+      await update($, now, () => t)
+    })().catch(() => undefined)
+  })
+}
 
 /** Runs `run.sh session <id> [action...]` and stores the session state it prints. */
 async function refresh($: EngineInterface, action: string[] = []) {
@@ -42,7 +66,10 @@ async function refresh($: EngineInterface, action: string[] = []) {
       await update($, error, () => (run.stderr.trim() || 'clockify-agents failed').slice(0, 200))
       return
     }
-    await update($, clock, () => JSON.parse(run.stdout) as Clock)
+    const at = await $.clock.now().catch(() => 0)
+    await update($, clock, () => ({ ...(JSON.parse(run.stdout) as Clock), at }))
+    await update($, now, () => at)
+    tick($)
     await update($, error, () => null)
   } catch (err) {
     // A failed refresh only leaves the last state drawn; it must never become an unhandled rejection.
@@ -88,6 +115,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey || (await read($, isHidden))) return next(e)
     const c = await read($, clock)
+    const t = await read($, now)
     const err = await read($, error)
     const els = $.ui.resolve(e)
     const { Box, Button, Select, Text } = els
@@ -143,7 +171,7 @@ export const register: Register = on => {
         />
       ),
       picker,
-      c.ms > 0 && <Text key="time" dimColor={!c.on}>{hm(c.ms)}</Text>,
+      (c.ms > 0 || c.live) && <Text key="time" dimColor={!c.on}>{hms(elapsed(c, t))}</Text>,
       // The entry name gives way first: one line, cut with an ellipsis, so the row never wraps.
       c.name && (
         <Box key="name" flexShrink={1} minWidth={0}>

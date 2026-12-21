@@ -250,6 +250,19 @@ test('cancel drops the recording in progress and stops; earlier entries stay', a
   assert.ok(of('cx').some((b) => b.status === 'skipped' && b.reason === 'cancelled'));
 });
 
+test('session time is live while on: from creation, during turns and between them until idle', async () => {
+  const { sessionSummary, loadSession } = await import('../core/summary.mjs');
+  const t = Date.now() - 10 * M;
+  handle('SessionStart', ev('lv', repo, { source: 'startup' }), t);
+  let v = sessionSummary(loadSession('lv'), repo, t + 2 * M); assert.deepEqual([v.live, v.ms / M], [true, 2], 'waiting for the first message');
+  handle('UserPromptSubmit', ev('lv'), t + 3 * M); handle('Stop', ev('lv'), t + 5 * M);
+  v = sessionSummary(loadSession('lv'), repo, t + 9 * M); assert.deepEqual([v.live, v.ms / M], [true, 9], 'between turns');
+  v = sessionSummary(loadSession('lv'), repo, t + 50 * M); assert.deepEqual([v.live, v.ms / M], [false, 5], 'after idleMinutes it stops at the last work');
+  await tools.track.run({ session: 'lv', enabled: false });
+  assert.equal(sessionSummary(loadSession('lv'), repo, t + 9 * M).live, false, 'never while stopped');
+  handle('SessionEnd', ev('lv'), t + 10 * M);
+});
+
 test('settings: autoStart is decided when a session is created; auto-stop; countWaits', async () => {
   const set = (x) => tools.configure.run({ set: x });
   await set({ autoStart: false }); quick('never', repo, 30); assert.equal(of('never')[0].off, 'stopped');

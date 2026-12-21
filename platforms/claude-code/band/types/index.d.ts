@@ -8,6 +8,10 @@ export type Clock = {
   via: string | null
   name: string | null
   ms: number
+  /** The entry grows with the clock right now. */
+  live?: boolean
+  /** When the band fetched this state (ms since the epoch). */
+  at?: number
   running: boolean
   /** An entry is being recorded now, so it can be cancelled. */
   recording?: boolean
@@ -19,6 +23,6 @@ export type Clock = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'clockify-band': { clock: Shaped<Clock | null>; isHidden: boolean; error: string | null }
+    'clockify-band': { clock: Shaped<Clock | null>; isHidden: boolean; error: string | null; now: number }
   }
 }
