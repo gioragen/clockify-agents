@@ -3,10 +3,10 @@ import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Clock } from '../types'
 
-// Clockify above the prompt, one row per session. Without a project: a picker (None first); picking one links an
-// unlinked repo and starts this session. With a project (the repo's, or this session's): Start/Stop, Cancel while recording,
-// the project as plain text, time and entry name. The project changes only when asked in chat (/clockify:link), never here.
-// ✕, always at the right end, hides the row for this session only; /clockify-band shows it again. All state and every change go through the clockify-agents launcher:
+// Clockify above the prompt, one row per session, never more than one line. Without a project: a picker (None first);
+// picking one links an unlinked repo and starts this session. With a project: ▶/■, 🗑 (delete) while recording, the
+// project as plain text unless the repo has its own, entry name, then the time at the right end. The project changes only
+// when asked in chat (/clockify:link), never here. ⌄, always last, collapses the row for this session only; /clockify-band shows it again. All state and every change go through the clockify-agents launcher:
 // ~/.clockify-agents/run.sh session <id> [action...], which prints the session's state as JSON.
 const clock = atom({ plugin: 'clockify-band', key: 'clock' } as const, null, { shape: 'clock-1' })
 const isHidden = atom({ plugin: 'clockify-band', key: 'isHidden' } as const, false)
@@ -126,52 +126,75 @@ export const register: Register = on => {
       )
     }
 
+    // One line, always: every control keeps its size, the entry name gives way first (down to one character),
+    // and the left part clips rather than wrap. The time sits at the right end, just left of the collapse button.
+    const fixed = { flexShrink: 0 } as const
     const hide = (
-      <Button
-        key="hide"
-        label="✕"
-        onPress={() => {
-          void setHidden($, true)
-          $.ui.toast('Clockify hidden in this session. /clockify-band brings it back.')
-        }}
-      />
+      <Box key="hide-cell" {...fixed}>
+        <Button
+          key="hide"
+          label="Collapse"
+          onPress={() => {
+            void setHidden($, true)
+            $.ui.toast('Clockify hidden in this session. /clockify-band brings it back.')
+          }}
+        >
+          ⌄
+        </Button>
+      </Box>
     )
     const icon = e.surface !== 'terminal' && 'Svg' in els
       ? <els.Svg key="icon" source={mark(c.on)} alt={c.on ? 'Clockify: reporting' : 'Clockify: not reported'} width={16} height={16} />
       : <Text key="icon" color={c.on ? 'cyan' : undefined} dimColor={!c.on}>◔</Text>
 
     const picker = (
-      <Select key="project" label="Project" options={projectOptions(c)} value="none" onSelect={value => void refresh($, ['project', value])} />
+      <Box key="project-cell" flexShrink={1} minWidth={0} overflow="hidden">
+        <Select key="project" label="Project" options={projectOptions(c)} value="none" onSelect={value => void refresh($, ['project', value])} />
+      </Box>
     )
-    // The row's own controls grow to fill it, so ✕ stays at the right end whatever is shown.
-    const row = (...items: RenderChildren[]) => (
-      <Box flexDirection="row" flexWrap="nowrap" gap={1}>
-        <Box flexDirection="row" flexWrap="nowrap" gap={1} flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden">
+    const row = (items: RenderChildren[], time?: RenderChildren) => (
+      <Box flexDirection="row" flexWrap="nowrap" gap={1} alignItems="center" overflow="hidden">
+        <Box flexDirection="row" flexWrap="nowrap" gap={1} alignItems="center" flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden">
           {items}
         </Box>
+        {time}
         {hide}
       </Box>
     )
-    if (!c.project) return row(icon, picker)
+    if (!c.project) return row([<Box key="icon-cell" {...fixed}>{icon}</Box>, picker])
     return row(
-      icon,
-      <Button key="toggle" label={c.on ? '■ Stop' : '▶ Start'} onPress={() => void refresh($, [c.on ? 'stop' : 'start'])} />,
-      c.recording && (
-        <Button
-          key="cancel"
-          label="Cancel"
-          onPress={() => {
-            void refresh($, ['cancel'])
-            $.ui.toast('Recording cancelled: nothing from it goes to Clockify.')
-          }}
-        />
-      ),
-      <Text key="project" dimColor={!c.on}>{c.project}</Text>,
-      (c.ms > 0 || c.live) && <Text key="time" dimColor={!c.on}>{hms(elapsed(c, t))}</Text>,
-      // The entry name gives way first: one line, cut with an ellipsis, so the row never wraps.
-      c.name && (
-        <Box key="name" flexShrink={1} minWidth={0}>
-          <Text dimColor wrap="truncate-end" maxLines={1}>{c.name}</Text>
+      [
+        <Box key="icon-cell" {...fixed}>{icon}</Box>,
+        <Box key="toggle-cell" {...fixed}>
+          <Button key="toggle" label={c.on ? 'Stop' : 'Start'} onPress={() => void refresh($, [c.on ? 'stop' : 'start'])}>
+            {c.on ? '■' : '▶'}
+          </Button>
+        </Box>,
+        c.recording && (
+          <Box key="cancel-cell" {...fixed}>
+            <Button
+              key="cancel"
+              label="Delete recording"
+              onPress={() => {
+                void refresh($, ['cancel'])
+                $.ui.toast('Recording deleted: nothing from it goes to Clockify.')
+              }}
+            >
+              🗑
+            </Button>
+          </Box>
+        ),
+        // A repo that already has its project needs no label for it.
+        !c.repoProject && <Box key="project-cell" {...fixed}><Text key="project" dimColor={!c.on} wrap="truncate-end" maxLines={1}>{c.project}</Text></Box>,
+        c.name && (
+          <Box key="name" flexShrink={1} minWidth={1} overflow="hidden">
+            <Text dimColor wrap="truncate-end" maxLines={1}>{c.name}</Text>
+          </Box>
+        ),
+      ],
+      (c.ms > 0 || c.live) && (
+        <Box key="time-cell" {...fixed}>
+          <Text key="time" tabular dimColor={!c.on}>{hms(elapsed(c, t))}</Text>
         </Box>
       ),
     )

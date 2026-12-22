@@ -32,13 +32,14 @@ test('unlinked: a picker with None first; picking a project starts the session',
   expect(await ui.find({ type: 'Button', key: 'toggle' })).toBeUndefined()
   await ui.select({ key: 'project', value: 'f' })
   expect(runs.at(-1)?.slice(4)).toEqual(['project', 'f'])
-  expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('■ Stop')
+  expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('Stop')
   expect(await ui.find({ type: 'Select', key: 'project' })).toBeUndefined()
-  expect((await ui.find({ type: 'Text', text: 'Finance' }))?.text).toBe('Finance')
+  // The repo now has its own project, so the row shows no label for it.
+  expect(await ui.find({ type: 'Text', text: 'Finance' })).toBeUndefined()
   await ui.unmount()
 })
 
-test('linked: Start/Stop, project as text, time and name; ✕ hides it for this session', async ($, on) => {
+test('linked: Start/Stop, project as text, time and name; collapse hides it for this session', async ($, on) => {
   const runs: string[][] = []
   on('env.get', () => ({ value: '/home/me' }))
   on('session.id', () => ({ value: 's1' }))
@@ -51,7 +52,7 @@ test('linked: Start/Stop, project as text, time and name; ✕ hides it for this 
 
   for (const surface of ['desktop', 'terminal'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface } as any)
-    expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('■ Stop')
+    expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('Stop')
     expect(await ui.find({ type: 'Select', key: 'project' })).toBeUndefined()
     expect((await ui.find({ type: 'Text', text: '1:05:00' }))?.text).toBe('1:05:00')
     if (surface === 'desktop') expect((await ui.find({ type: 'Svg' }))?.props.alt).toBe('Clockify: reporting')
@@ -62,13 +63,13 @@ test('linked: Start/Stop, project as text, time and name; ✕ hides it for this 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
   await ui.press({ key: 'toggle' })
   expect(runs.at(-1)?.slice(4)).toEqual(['stop'])
-  expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('▶ Start')
+  expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('Start')
   await ui.press({ key: 'hide' })
   expect(await ui.find({ type: 'Button', key: 'toggle' })).toBeUndefined()
   await ui.unmount()
 })
 
-test('Cancel drops the recording and stops; ✕ is last in the row', async ($, on) => {
+test('Delete drops the recording and stops; time then collapse end the one-line row', async ($, on) => {
   const runs: string[][] = []
   on('env.get', () => ({ value: '/home/me' }))
   on('session.id', () => ({ value: 's1' }))
@@ -82,15 +83,20 @@ test('Cancel drops the recording and stops; ✕ is last in the row', async ($, o
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
   expect((await ui.find({ type: 'Svg' }))?.props.source).toContain('#03A9F4')
   const row = (await ui.drawn()) as any
-  expect(row.children.length).toBe(2)
+  expect(row.props.flexWrap).toBe('nowrap')
+  expect(row.children.length).toBe(3)
   expect((await ui.find({ type: 'Text', text: 'Fix login' }))?.props.maxLines).toBe(1)
   expect(row.children[0].props.flexGrow).toBe(1)
-  expect(row.children[1].props.key).toBe('hide')
+  expect(row.children[1].props.key).toBe('time-cell')
+  expect(row.children[1].props.flexShrink).toBe(0)
+  expect(row.children[2].props.key).toBe('hide-cell')
+  expect((await ui.find({ type: 'Button', key: 'hide' }))?.props.label).toBe('Collapse')
+  expect((await ui.find({ type: 'Button', key: 'cancel' }))?.props.label).toBe('Delete recording')
   await ui.press({ key: 'cancel' })
   expect(runs.at(-1)?.slice(4)).toEqual(['cancel'])
   expect(await ui.find({ type: 'Button', key: 'cancel' })).toBeUndefined()
   expect((await ui.find({ type: 'Svg' }))?.props.source).toContain('#9AA0A6')
-  expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('▶ Start')
+  expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('Start')
   await ui.unmount()
 })
 
@@ -111,5 +117,16 @@ test('the time counts up every second while live', async ($, on) => {
 test('nothing is drawn before the first answer', async ($, on) => {
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
   expect(await ui.find({ type: 'Select', key: 'project' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a session project the repo lacks is shown as text', async ($, on) => {
+  on('env.get', () => ({ value: '/home/me' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('process.run', () => ok({ ...LINKED, via: 'session', repoProject: null }))
+  await $.command.run({ command: 'clockify-band' } as any)
+  await $.command.run({ command: 'clockify-band' } as any)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  expect((await ui.find({ type: 'Text', text: 'Koala Inspector' }))?.text).toBe('Koala Inspector')
   await ui.unmount()
 })
