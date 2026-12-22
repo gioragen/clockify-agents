@@ -4,9 +4,9 @@ import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 import type { Clock } from '../types'
 
 // Clockify above the prompt, one row per session, never more than one line. Without a project: a picker (None first);
-// picking one links an unlinked repo and starts this session. With a project: ▶/■, 🗑 (delete) while recording, the
-// project as plain text unless the repo has its own, entry name, then the time at the right end. The project changes only
-// when asked in chat (/clockify:link), never here. ⌄, always last, collapses the row for this session only; /clockify-band shows it again. All state and every change go through the clockify-agents launcher:
+// picking one links an unlinked repo and starts this session. With a project: ▶ Start/■ Stop, ✕ (delete) while recording, the
+// project as small helper text before the entry name, then the time at the right end. The project changes only
+// when asked in chat (/clockify:link), never here. A down chevron, always last, collapses the row for this session only; /clockify-band shows it again. All state and every change go through the clockify-agents launcher:
 // ~/.clockify-agents/run.sh session <id> [action...], which prints the session's state as JSON.
 const clock = atom({ plugin: 'clockify-band', key: 'clock' } as const, null, { shape: 'clock-1' })
 const isHidden = atom({ plugin: 'clockify-band', key: 'isHidden' } as const, false)
@@ -28,6 +28,9 @@ function mark(on: boolean) {
   const color = on ? '#03A9F4' : '#9AA0A6'
   return `<svg viewBox="10 9.5 28 29" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M30.8805 13.6731C31.7201 12.834 31.5393 11.4239 30.4306 10.9992C28.8834 10.4067 27.2035 10.082 25.4478 10.082C17.7554 10.082 11.5195 16.3142 11.5195 24.002C11.5195 31.6898 17.7554 37.922 25.4478 37.922C27.1927 37.922 28.8627 37.6014 30.4019 37.0158C31.5136 36.5928 31.6961 35.18 30.855 34.3394C30.31 33.7947 29.4851 33.6676 28.7537 33.9106C27.717 34.255 26.6082 34.4415 25.4559 34.4415C19.6866 34.4415 15.0097 29.7673 15.0097 24.0015C15.0097 18.2356 19.6866 13.5615 25.4559 13.5615C26.6166 13.5615 27.7331 13.7507 28.7761 14.0999C29.5081 14.345 30.3346 14.2186 30.8805 13.6731Z" fill="${color}"/><path d="M27.4276 24.082C27.4276 25.0484 26.6441 25.8319 25.6777 25.8319C24.7112 25.8319 23.9277 25.0484 23.9277 24.082C23.9277 23.1155 24.7112 22.332 25.6777 22.332C26.6441 22.332 27.4276 23.1155 27.4276 24.082Z" fill="${color}"/><path d="M28.5346 21.3947C27.9077 20.7671 27.9077 19.7496 28.5346 19.122L33.7558 13.8945C34.3826 13.2669 35.399 13.2669 36.0258 13.8945C36.6527 14.5222 36.6527 15.5397 36.0258 16.1673L30.8047 21.3947C30.1778 22.0224 29.1615 22.0224 28.5346 21.3947Z" fill="${color}"/><path d="M28.5346 26.6113C27.9077 27.2389 27.9077 28.2565 28.5346 28.8841L33.7558 34.1115C34.3826 34.7391 35.399 34.7391 36.0258 34.1115C36.6527 33.4839 36.6527 32.4663 36.0258 31.8387L30.8047 26.6113C30.1778 25.9837 29.1615 25.9837 28.5346 26.6113Z" fill="${color}"/></svg>`
 }
+
+/** A chevron pointing down, for the collapse button. */
+const CHEVRON_DOWN = `<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M6 9l6 6 6-6" stroke="#9AA0A6" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/></svg>`
 
 /** The picker's options, for a session with no project yet: None first, then every project. */
 function projectOptions(c: Clock) {
@@ -129,21 +132,28 @@ export const register: Register = on => {
     // One line, always: every control keeps its size, the entry name gives way first (down to one character),
     // and the left part clips rather than wrap. The time sits at the right end, just left of the collapse button.
     const fixed = { flexShrink: 0 } as const
+    // The terminal has no Svg: there the collapse button falls back to a glyph.
+    const svg = e.surface !== 'terminal' && 'Svg' in els
     const hide = (
-      <Box key="hide-cell" {...fixed}>
+      <Box key="hide-cell" {...fixed} flexDirection="row" alignItems="center" alignSelf="center">
         <Button
           key="hide"
           label="Collapse"
+          // In the apps an Svg makes the Button a card, which a desktop grows its button around: plain keeps it chrome-free,
+          // so the chevron is no taller than the row's other controls.
+          plain={svg || undefined}
           onPress={() => {
             void setHidden($, true)
             $.ui.toast('Clockify hidden in this session. /clockify-band brings it back.')
           }}
         >
-          ⌄
+          {svg
+            ? <els.Svg key="hide-icon" source={CHEVRON_DOWN} alt="Collapse" width={14} height={14} />
+            : '▾'}
         </Button>
       </Box>
     )
-    const icon = e.surface !== 'terminal' && 'Svg' in els
+    const icon = svg
       ? <els.Svg key="icon" source={mark(c.on)} alt={c.on ? 'Clockify: reporting' : 'Clockify: not reported'} width={16} height={16} />
       : <Text key="icon" color={c.on ? 'cyan' : undefined} dimColor={!c.on}>◔</Text>
 
@@ -162,12 +172,16 @@ export const register: Register = on => {
       </Box>
     )
     if (!c.project) return row([<Box key="icon-cell" {...fixed}>{icon}</Box>, picker])
+    const entryTexts = [
+      <Text key="project" size="caption" dimColor wrap="truncate-end" maxLines={1}>{c.project}</Text>,
+      c.name && <Text key="name" dimColor={!c.on} wrap="truncate-end" maxLines={1}>{c.name}</Text>,
+    ]
     return row(
       [
         <Box key="icon-cell" {...fixed}>{icon}</Box>,
         <Box key="toggle-cell" {...fixed}>
           <Button key="toggle" label={c.on ? 'Stop' : 'Start'} onPress={() => void refresh($, [c.on ? 'stop' : 'start'])}>
-            {c.on ? '■' : '▶'}
+            {c.on ? '■ ' : '▶ '}<Text size="caption">{c.on ? 'Stop' : 'Start'}</Text>
           </Button>
         </Box>,
         c.recording && (
@@ -180,17 +194,15 @@ export const register: Register = on => {
                 $.ui.toast('Recording deleted: nothing from it goes to Clockify.')
               }}
             >
-              🗑
+              ✕
             </Button>
           </Box>
         ),
-        // A repo that already has its project needs no label for it.
-        !c.repoProject && <Box key="project-cell" {...fixed}><Text key="project" dimColor={!c.on} wrap="truncate-end" maxLines={1}>{c.project}</Text></Box>,
-        c.name && (
-          <Box key="name" flexShrink={1} minWidth={1} overflow="hidden">
-            <Text dimColor wrap="truncate-end" maxLines={1}>{c.name}</Text>
-          </Box>
-        ),
+        // The entry, as a cell: the project as small helper text, then the name, on the row's one line so the row keeps
+        // its height. Each is cut with an ellipsis; only this cell gives way, down to one character.
+        <Box key="entry" flexDirection="row" alignItems="center" gap={1} flexShrink={1} minWidth={1} overflow="hidden">
+          {entryTexts}
+        </Box>,
       ],
       (c.ms > 0 || c.live) && (
         <Box key="time-cell" {...fixed}>

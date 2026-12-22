@@ -34,8 +34,8 @@ test('unlinked: a picker with None first; picking a project starts the session',
   expect(runs.at(-1)?.slice(4)).toEqual(['project', 'f'])
   expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('Stop')
   expect(await ui.find({ type: 'Select', key: 'project' })).toBeUndefined()
-  // The repo now has its own project, so the row shows no label for it.
-  expect(await ui.find({ type: 'Text', text: 'Finance' })).toBeUndefined()
+  // The project is small helper text before the entry name.
+  expect((await ui.find({ type: 'Text', text: 'Finance' }))?.props.size).toBe('caption')
   await ui.unmount()
 })
 
@@ -86,6 +86,12 @@ test('Delete drops the recording and stops; time then collapse end the one-line 
   expect(row.props.flexWrap).toBe('nowrap')
   expect(row.children.length).toBe(3)
   expect((await ui.find({ type: 'Text', text: 'Fix login' }))?.props.maxLines).toBe(1)
+  const entry = (await ui.find({ type: 'Box', key: 'entry' })) as any
+  // Helper text and name share the row's one line, so the row keeps its height.
+  expect(entry.props.flexDirection).toBe('row')
+  expect(entry.children.length).toBe(2)
+  expect((await ui.find({ type: 'Text', text: 'Koala Inspector' }))?.props.size).toBe('caption')
+  expect(row.children[2].children[0].children[0].props.source).toContain('M6 9l6 6 6-6')
   expect(row.children[0].props.flexGrow).toBe(1)
   expect(row.children[1].props.key).toBe('time-cell')
   expect(row.children[1].props.flexShrink).toBe(0)
@@ -117,16 +123,5 @@ test('the time counts up every second while live', async ($, on) => {
 test('nothing is drawn before the first answer', async ($, on) => {
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
   expect(await ui.find({ type: 'Select', key: 'project' })).toBeUndefined()
-  await ui.unmount()
-})
-
-test('a session project the repo lacks is shown as text', async ($, on) => {
-  on('env.get', () => ({ value: '/home/me' }))
-  on('session.id', () => ({ value: 's1' }))
-  on('process.run', () => ok({ ...LINKED, via: 'session', repoProject: null }))
-  await $.command.run({ command: 'clockify-band' } as any)
-  await $.command.run({ command: 'clockify-band' } as any)
-  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
-  expect((await ui.find({ type: 'Text', text: 'Koala Inspector' }))?.text).toBe('Koala Inspector')
   await ui.unmount()
 })
