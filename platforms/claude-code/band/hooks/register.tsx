@@ -148,7 +148,12 @@ export const register: Register = on => {
           }}
         >
           {svg
-            ? <els.Svg key="hide-icon" source={CHEVRON_DOWN} alt="Collapse" width={14} height={14} />
+            // A flex Box around the image, so it is centered as a box rather than sat on a text baseline (which lifts it).
+            ? (
+              <Box flexDirection="row" alignItems="center" justifyContent="center">
+                <els.Svg key="hide-icon" source={CHEVRON_DOWN} alt="Collapse" width={14} height={14} />
+              </Box>
+            )
             : '▾'}
         </Button>
       </Box>

@@ -91,7 +91,7 @@ test('Delete drops the recording and stops; time then collapse end the one-line 
   expect(entry.props.flexDirection).toBe('row')
   expect(entry.children.length).toBe(2)
   expect((await ui.find({ type: 'Text', text: 'Koala Inspector' }))?.props.size).toBe('caption')
-  expect(row.children[2].children[0].children[0].props.source).toContain('M6 9l6 6 6-6')
+  expect(row.children[2].children[0].children[0].children[0].props.source).toContain('M6 9l6 6 6-6')
   expect(row.children[0].props.flexGrow).toBe(1)
   expect(row.children[1].props.key).toBe('time-cell')
   expect(row.children[1].props.flexShrink).toBe(0)
