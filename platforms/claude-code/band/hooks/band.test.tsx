@@ -145,3 +145,18 @@ test('the button follows the timer: an idle auto-stop shows Start, and Start run
   expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('Stop')
   await ui.unmount()
 })
+
+test('a long entry name is cut short, at a word, with an ellipsis', async ($, on) => {
+  const long = '// The button follows the timer, not the setting: an auto-start shows Stop'
+  on('env.get', () => ({ value: '/home/me' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('process.run', () => ok({ ...LINKED, name: long }))
+  await $.command.run({ command: 'clockify-band' } as any)
+  await $.command.run({ command: 'clockify-band' } as any)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  const name = (await ui.find({ type: 'Text', text: /^\/\/ The/ }))?.text as string
+  expect(name).toBe('// The button follows the timer, not…')
+  expect(name.length <= 40).toBe(true)
+  expect(await ui.find({ type: 'Button', key: 'toggle' })).toBeDefined()
+  await ui.unmount()
+})
