@@ -6,7 +6,7 @@ import { allBlocks, DEFAULTS, loadBlocks, loadCache, loadConfig, loadSessions, l
 import { findProject, resolve } from '../core/match.mjs';
 import { repoInfo } from '../core/repo.mjs';
 import { describe, sync } from '../core/sync.mjs';
-import { cancelRecording, refreshOff, retitle, setTracking, tracking } from '../core/track.mjs';
+import { cancelRecording, refreshOff, retitle, setTracking, titleOf, tracking } from '../core/track.mjs';
 import { sessionSummary } from '../core/summary.mjs';
 import { buildReport, hm, markdown, saveReport } from '../core/report.mjs';
 
@@ -103,7 +103,7 @@ export const tools = {
       const s = name === undefined ? readJson(sessionFile(cur.id)) : locked(() => {
         const x = readJson(sessionFile(cur.id)); x.name = name.trim() || null; writeJson(sessionFile(cur.id), x); return x;
       });
-      if (name !== undefined) retitle(s.id, s.name || s.title || '');
+      if (name !== undefined) retitle(s.id, s.name || titleOf(s));
       return sessionView(s);
     },
   },

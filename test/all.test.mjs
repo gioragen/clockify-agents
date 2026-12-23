@@ -366,6 +366,19 @@ test('badge: the first pick links the repo and starts the session; start and sto
   for (const id of ['pick', 'pick2']) { handle('Stop', ev(id, dir)); handle('SessionEnd', ev(id, dir)); }
 });
 
+test('a first turn with no name in its events takes the name from the transcript', async () => {
+  const t = Date.now() - 6 * M; const f = path.join(tmp, 'untitled.jsonl');
+  const rec = (r) => fs.appendFileSync(f, `${JSON.stringify(r)}\n`);
+  handle('SessionStart', ev('untitled', repo, { source: 'startup', transcript_path: f }), t); handle('UserPromptSubmit', ev('untitled', repo, { transcript_path: f }), t);
+  const name = async () => (await tools.track.run({ session: 'untitled' })).entryName;
+  assert.equal(await name(), 'koala-inspector: …', 'no transcript yet');
+  rec({ type: 'ai-title', aiTitle: 'Generated name' }); assert.equal(await name(), 'Generated name');
+  rec({ type: 'custom-title', customTitle: 'Chosen name' }); rec({ type: 'ai-title', aiTitle: 'Generated again' }); assert.equal(await name(), 'Chosen name');
+  handle('Stop', ev('untitled'), t + 4 * M); assert.equal(of('untitled')[0].title, 'Chosen name');
+  handle('UserPromptSubmit', ev('untitled', repo, { session_title: 'Later name' }), t + 5 * M); assert.equal(of('untitled')[0].title, 'Later name', 'a name from events wins');
+  handle('Stop', ev('untitled'), t + 5.5 * M); handle('SessionEnd', ev('untitled'), t + 5.5 * M);
+});
+
 test('parallel hooks do not lose updates', async () => {
   const cli = new URL('../cli/main.mjs', import.meta.url).pathname;
   const run = (kind, e) => new Promise((r) => { const p = spawn(process.execPath, [cli, 'hook', kind], { stdio: ['pipe', 'pipe', 'inherit'], env: process.env }); p.on('exit', r); p.stdin.end(JSON.stringify(e)); });

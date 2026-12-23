@@ -27,6 +27,16 @@ function activity(s, from, to) {
   try { return read ? read(s.activity, from, to) : []; } catch { return []; }
 }
 
+const titleReaders = new Map();
+/** A platform registers how to look up a session's name when its events did not carry one. */
+export const registerTitle = (kind, read) => titleReaders.set(kind, read);
+/** The session's name: from its events, else looked up (Claude Code's first turn has no name in its events). */
+export function titleOf(s) {
+  if (s.title) return s.title;
+  const read = s.activity && titleReaders.get(s.activity.kind);
+  try { return (read && read(s.activity)) || ''; } catch { return ''; }
+}
+
 /** Splits [start,end] at long silences, then removes waits for the person longer than keepWait. */
 export function segments(start, end, times, waits, maxSilent, keepWait = 0) {
   const pts = [start, ...times.filter((t) => t > start && t < end), end];
@@ -89,6 +99,7 @@ const save = (s) => writeJson(sessionFile(s.id), s);
 function addSegments(s, segs, cfg, responded) {
   const { repo } = s.turn;
   const off = offReason(tracking(s, repo, cfg));
+  const title = s.name || titleOf(s);
   let block = s.blockId ? recent().find((b) => b.id === s.blockId) : null;
   segs.forEach(([a, b], i) => {
     // Only a turn's first segment can continue the entry: later ones were cut by a silence or an excluded wait.
@@ -104,7 +115,7 @@ function addSegments(s, segs, cfg, responded) {
     block.activeMs += b - a;
     block.off = off;
     block.branch = repo.branch || block.branch || '';
-    block.title = s.name || s.title || block.title || '';
+    block.title = title || block.title || '';
     for (const c of commitsBetween(s.turn.cwd, a, b)) if (!block.commits.includes(c)) block.commits.push(c);
     if (i === segs.length - 1) { block.turns++; block.responses = (block.responses || 0) + (responded ? 1 : 0); block.subagents += s.subagents; s.subagents = 0; }
     saveBlock(block);

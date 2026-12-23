@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { handle, registerActivity, tracking } from '../../core/track.mjs';
+import { handle, registerActivity, registerTitle, tracking } from '../../core/track.mjs';
 import { allBlocks, at, launcher, loadCache, loadConfig, log, updateCache, writeLauncher } from '../../core/store.mjs';
 import { repoInfo } from '../../core/repo.mjs';
 import { installStatusLine, render, statusLineInstalled, uninstallStatusLine } from './statusline.mjs';
@@ -48,6 +48,19 @@ export function transcriptActivity({ path: transcript }, from, to) {
   return out.sort((a, b) => a - b);
 }
 registerActivity(id, transcriptActivity);
+
+/** The session's name as the transcript records it: the last one set, else the last one generated. */
+export function transcriptTitle({ path: transcript }) {
+  if (!transcript || !fs.existsSync(transcript)) return '';
+  let custom = ''; let ai = '';
+  for (const line of tail(transcript).split('\n')) {
+    if (!/^\{"type":\s*"(custom|ai)-title"/.test(line)) continue;
+    let r; try { r = JSON.parse(line); } catch { continue; }
+    if (r.type === 'custom-title') custom = r.customTitle || ''; else ai = r.aiTitle || ai;
+  }
+  return custom || ai;
+}
+registerTitle(id, transcriptTitle);
 
 const isAgentTask = (t) => ['subagent', 'workflow', 'teammate'].includes(t.type) && !/complete|fail|kill|stop/i.test(t.status || '');
 

@@ -1,7 +1,7 @@
 // What happens to one session's time, and why. Local only, cheap enough for a status line.
 import { blockMonths, loadBlocks, loadConfig, readJson, sessionFile } from './store.mjs';
 import { repoInfo } from './repo.mjs';
-import { tracking } from './track.mjs';
+import { titleOf, tracking } from './track.mjs';
 
 const MIN = 60_000;
 export const hm = (ms) => `${Math.floor(ms / 3_600_000)}h ${String(Math.floor((ms % 3_600_000) / MIN)).padStart(2, '0')}m`;
@@ -38,7 +38,7 @@ export function sessionSummary(s, cwd, now = Date.now()) {
   return {
     on: t.on, why: t.why, action: t.r.action, repo: repo.name,
     project: t.r.project?.name || null, via: t.r.via || null, suggestions: t.r.suggestions || [],
-    name: s.name || s.title || null, ms, live, running: !!s.turn,
+    name: s.name || titleOf(s) || null, ms, live, running: !!s.turn,
     recording: t.on && (live || !!open),
   };
 }
