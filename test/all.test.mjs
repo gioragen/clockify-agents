@@ -265,6 +265,22 @@ test('session time is live while on: from creation, during turns and between the
   handle('SessionEnd', ev('lv'), t + 10 * M);
 });
 
+test('Start by hand runs the timer at once, also after an idle stop; the next turn continues from the press', async () => {
+  const { sessionSummary, loadSession } = await import('../core/summary.mjs');
+  const now = Date.now(); const t = now - 120 * M;
+  handle('SessionStart', ev('rs', repo, { source: 'startup' }), t); handle('UserPromptSubmit', ev('rs'), t + 1 * M); handle('Stop', ev('rs'), t + 5 * M);
+  assert.equal(sessionSummary(loadSession('rs'), repo, now).live, false, 'idle: auto-stopped');
+  await tools.track.run({ session: 'rs', enabled: true });
+  const v = sessionSummary(loadSession('rs'), repo, Date.now() + 2 * M);
+  assert.equal(v.live, true, 'running from the press');
+  handle('UserPromptSubmit', ev('rs'), Date.now() + 3 * M);
+  assert.ok(Date.now() + 3 * M - loadSession('rs').turn.start >= 3 * M - 1000, 'the turn starts at the press');
+  assert.equal(loadSession('rs').startedAt, undefined);
+  await tools.track.run({ session: 'rs', enabled: false });
+  assert.equal(sessionSummary(loadSession('rs'), repo, Date.now() + 4 * M).live, false, 'Stop stops it');
+  handle('SessionEnd', ev('rs'), Date.now() + 4 * M);
+});
+
 test('settings: autoStart is decided when a session is created; auto-stop; countWaits', async () => {
   const set = (x) => tools.configure.run({ set: x });
   await set({ autoStart: false }); quick('never', repo, 30); assert.equal(of('never')[0].off, 'stopped');

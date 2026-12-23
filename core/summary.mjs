@@ -32,6 +32,8 @@ export function sessionSummary(s, cwd, now = Date.now()) {
     ms += now - open.end; live = true;
   } else if (t.on && !s.prompted && s.created && cfg.countWaits && now - s.created <= idle) {
     ms += now - s.created; live = true; // started at creation, waiting for the first message
+  } else if (t.on && s.startedAt && now - s.startedAt <= idle) {
+    ms += now - s.startedAt; live = true; // started by hand, waiting for the next message
   }
   return {
     on: t.on, why: t.why, action: t.r.action, repo: repo.name,

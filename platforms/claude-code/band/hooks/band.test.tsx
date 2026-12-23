@@ -4,9 +4,9 @@ const BAND = { plugin: 'clockify-band', component: 'AbovePrompt', props: { hasSu
 const PROJECTS = [{ id: 'k', name: 'Koala Inspector' }, { id: 'f', name: 'Finance' }]
 const LINKED = {
   on: true, why: 'autoStart', action: 'use', repo: 'koala', project: 'Koala Inspector', via: 'link',
-  name: 'Fix login', ms: 65 * 60_000, running: true, recording: true, track: null, override: null, repoProject: 'Koala Inspector', projects: PROJECTS,
+  name: 'Fix login', ms: 65 * 60_000, live: true, running: true, recording: true, track: null, override: null, repoProject: 'Koala Inspector', projects: PROJECTS,
 }
-const UNLINKED = { ...LINKED, on: false, recording: false, why: 'no project', action: 'hold', project: null, via: null, ms: 0, repoProject: null }
+const UNLINKED = { ...LINKED, on: false, live: false, recording: false, why: 'no project', action: 'hold', project: null, via: null, ms: 0, repoProject: null }
 type Option = { value: string; label: string }
 const options = (el: any) => el?.props.options as Option[]
 const ok = (state: object) => ({ value: { exitCode: 0, stdout: JSON.stringify(state), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } as any })
@@ -45,7 +45,7 @@ test('linked: Start/Stop, project as text, time and name; collapse hides it for 
   on('session.id', () => ({ value: 's1' }))
   on('process.run', (_, e) => {
     runs.push([...e.argv])
-    return ok(e.argv[4] === 'stop' ? { ...LINKED, on: false, live: false, why: 'stopped' } : { ...LINKED, live: false })
+    return ok(e.argv[4] === 'stop' ? { ...LINKED, on: false, live: false, why: 'stopped' } : LINKED)
   })
   await $.command.run({ command: 'clockify-band' } as any)
   await $.command.run({ command: 'clockify-band' } as any)
@@ -75,7 +75,7 @@ test('Delete drops the recording and stops; time then collapse end the one-line 
   on('session.id', () => ({ value: 's1' }))
   on('process.run', (_, e) => {
     runs.push([...e.argv])
-    return ok(e.argv[4] === 'cancel' ? { ...LINKED, on: false, why: 'stopped', recording: false, ms: 0 } : LINKED)
+    return ok(e.argv[4] === 'cancel' ? { ...LINKED, on: false, live: false, why: 'stopped', recording: false, ms: 0 } : LINKED)
   })
   await $.command.run({ command: 'clockify-band' } as any)
   await $.command.run({ command: 'clockify-band' } as any)
@@ -123,5 +123,25 @@ test('the time counts up every second while live', async ($, on) => {
 test('nothing is drawn before the first answer', async ($, on) => {
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
   expect(await ui.find({ type: 'Select', key: 'project' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the button follows the timer: an idle auto-stop shows Start, and Start runs it again', async ($, on) => {
+  const runs: string[][] = []
+  let state: object = { ...LINKED, live: false, recording: false } // reporting on, but idle: the timer stands
+  on('env.get', () => ({ value: '/home/me' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('process.run', (_, e) => {
+    runs.push([...e.argv])
+    if (e.argv[4] === 'start') state = LINKED
+    return ok(state)
+  })
+  await $.command.run({ command: 'clockify-band' } as any)
+  await $.command.run({ command: 'clockify-band' } as any)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('Start')
+  await ui.press({ key: 'toggle' })
+  expect(runs.at(-1)?.slice(4)).toEqual(['start'])
+  expect((await ui.find({ type: 'Button', key: 'toggle' }))?.props.label).toBe('Stop')
   await ui.unmount()
 })

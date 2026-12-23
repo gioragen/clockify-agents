@@ -152,7 +152,10 @@ export function handle(kind, e, now = Date.now()) {
       s.cwd = e.cwd; s.ended = false;
       // The first entry starts when the session was created, unless the person took longer than idleMinutes to ask.
       const fromCreation = !s.prompted && s.created && cfg.countWaits && now - s.created <= cfg.idleMinutes * MIN;
-      s.turn = { start: fromCreation ? s.created : now, prompted: now, cwd: e.cwd, repo: repoInfo(e.cwd) };
+      // Started by hand while idle: the entry runs from that press, unless the person took longer than idleMinutes to ask.
+      const fromStart = s.startedAt && now - s.startedAt <= cfg.idleMinutes * MIN;
+      s.turn = { start: fromCreation ? s.created : fromStart ? s.startedAt : now, prompted: now, cwd: e.cwd, repo: repoInfo(e.cwd) };
+      delete s.startedAt;
       s.prompted = true;
     } else if (kind === 'wait') {
       if (s.turn && !s.waitSince) {
@@ -197,6 +200,9 @@ export function setTracking(id, on, now = Date.now()) {
     const set = (v) => { if (typeof v === 'boolean') s.track = v; else delete s.track; };
     const wasOn = tracking(s, repo, cfg).on;
     set(on);
+    // Start pressed while the timer stands (stopped, or idle between turns): it runs from now, as the button shows.
+    delete s.startedAt;
+    if (on === true && !s.turn) s.startedAt = now;
     if (tracking(s, repo, cfg).on !== wasOn) {
       if (s.turn) {
         const { cwd, prompted } = s.turn;
@@ -225,6 +231,7 @@ export function cancelRecording(id, now = Date.now()) {
     if (b?.status === 'open') patchBlock(b, { status: 'skipped', reason: 'cancelled' });
     s.blockId = null;
     s.track = false;
+    delete s.startedAt;
     save(s);
     return s;
   });

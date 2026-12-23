@@ -185,8 +185,9 @@ export const register: Register = on => {
       [
         <Box key="icon-cell" {...fixed}>{icon}</Box>,
         <Box key="toggle-cell" {...fixed}>
-          <Button key="toggle" label={c.on ? 'Stop' : 'Start'} onPress={() => void refresh($, [c.on ? 'stop' : 'start'])}>
-            {c.on ? '■ ' : '▶ '}<Text size="caption">{c.on ? 'Stop' : 'Start'}</Text>
+          // The button follows the timer, not the setting: an auto-start shows Stop, an idle auto-stop shows Start.
+          <Button key="toggle" label={c.live ? 'Stop' : 'Start'} onPress={() => void refresh($, [c.live ? 'stop' : 'start'])}>
+            {c.live ? '■ ' : '▶ '}<Text size="caption">{c.live ? 'Stop' : 'Start'}</Text>
           </Button>
         </Box>,
         c.recording && (
