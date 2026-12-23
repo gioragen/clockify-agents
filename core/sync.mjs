@@ -4,12 +4,22 @@ import { acquire, allBlocks, loadConfig, log, patchBlock, readJson, sessionFile,
 import { resolve } from './match.mjs';
 import { sweep, tracking } from './track.mjs';
 
-/** Entry description: the session name as is, else "repo: commits" or "repo: branch". */
+/** Entry descriptions stay short: the first line, at most this many characters, cut at a word with an ellipsis. */
+export const DESCRIPTION_MAX = 40;
+export function short(text, max = DESCRIPTION_MAX) {
+  const line = String(text).split('\n')[0].trim();
+  if (line.length <= max) return line;
+  const cut = line.slice(0, max - 1);
+  const word = cut.lastIndexOf(' ');
+  return `${(word > max / 2 ? cut.slice(0, word) : cut).trimEnd()}…`;
+}
+
+/** Entry description, short: the session name, else "repo: commits" or "repo: branch". */
 export function describe(b, cfg) {
   const commits = b.commits.slice(0, 5).join('; ') + (b.commits.length > 5 ? ` (+${b.commits.length - 5} more)` : '');
   const parts = { commits, title: b.title, branch: b.branch };
   const k = cfg.describe.find((x) => parts[x]);
-  return (k === 'title' ? b.title : `${b.repoName}: ${k ? parts[k] : 'Agent work'}`).slice(0, 1000);
+  return short(k === 'title' ? b.title : `${b.repoName}: ${k ? parts[k] : 'Agent work'}`);
 }
 
 export const waiting = (b) => !b.off && (b.status === 'pending' || b.status === 'sending' || (b.status === 'held' && b.hold === 'project'));
@@ -22,7 +32,12 @@ export async function sync({ auto = true, retryRejected = false } = {}) {
     sweep();
     if (retryRejected) for (const b of allBlocks()) if (b.status === 'held' && b.hold === 'rejected') patchBlock(b, { status: 'pending', hold: null });
     const queue = allBlocks().filter(waiting).sort((a, b) => a.start - b.start);
-    const renamed = (b) => b.status === 'synced' && b.entryId && b.sentDescription && b.sentDescription !== describe(b, loadConfig());
+    // An entry sent before descriptions were shortened is not a rename: only a new name changes it.
+    const renamed = (b) => {
+      if (b.status !== 'synced' || !b.entryId || !b.sentDescription) return false;
+      const d = describe(b, loadConfig());
+      return b.sentDescription !== d && short(b.sentDescription) !== d;
+    };
     const renames = allBlocks().filter(renamed);
     if (!queue.length && !renames.length) return out;
     const api = client({ auto });

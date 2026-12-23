@@ -177,6 +177,15 @@ test('short blocks are skipped; commits become the description', async () => {
   assert.equal(db.entries.at(-1).description, 'koala-inspector: feat: add login');
 });
 
+test('entry descriptions are short: first line, 40 characters, cut at a word', async () => {
+  const { short, describe } = await import('../core/sync.mjs');
+  assert.equal(short('Fix login'), 'Fix login');
+  assert.equal(short('// The button follows the timer, not the setting: an auto-start shows Stop'), '// The button follows the timer, not…');
+  assert.equal(short('first line\nsecond line'), 'first line');
+  const d = describe({ title: '', branch: 'main', repoName: 'koala-inspector', commits: ['feat: add a much longer login flow with oauth', 'fix: tests'] }, { describe: ['commits'] });
+  assert.ok(d.length <= 40 && d.endsWith('…'), d);
+});
+
 test('tools: choose links, edit keeps other fields, move, delete', async () => {
   process.env.CLAUDE_PROJECT_DIR = repo; db.projects.push({ id: 'pf', name: 'Finance', clientName: 'Acme' });
   const fin = path.join(tmp, 'finance-agent'); fs.mkdirSync(fin); git(fin, 'init', '-q'); store.updateCache((c) => { c.projectsAt = 0; });
