@@ -147,16 +147,20 @@ test('the button follows the timer: an idle auto-stop shows Start, and Start run
 })
 
 test('a long entry name is cut short, at a word, with an ellipsis', async ($, on) => {
-  const long = '// The button follows the timer, not the setting: an auto-start shows Stop'
+  const long = 'Make the button follow the timer, not the setting, in every session'
   on('env.get', () => ({ value: '/home/me' }))
   on('session.id', () => ({ value: 's1' }))
   on('process.run', () => ok({ ...LINKED, name: long }))
   await $.command.run({ command: 'clockify-band' } as any)
   await $.command.run({ command: 'clockify-band' } as any)
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
-  const name = (await ui.find({ type: 'Text', text: /^\/\/ The/ }))?.text as string
-  expect(name).toBe('// The button follows the timer, not…')
+  const name = (await ui.find({ type: 'Text', text: /^Make the/ }))?.text as string
+  expect(name).toBe('Make the button follow the timer, not…')
   expect(name.length <= 40).toBe(true)
   expect(await ui.find({ type: 'Button', key: 'toggle' })).toBeDefined()
+  // Every cell holds only its control: no stray text (a JSX comment once leaked into the toggle's cell).
+  const row = (await ui.drawn()) as any
+  const cells = row.children[0].children.filter(Boolean)
+  for (const cell of cells.filter((c: any) => ['toggle-cell', 'cancel-cell', 'icon-cell'].includes(c.props.key))) expect(cell.children.length).toBe(1)
   await ui.unmount()
 })
