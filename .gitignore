@@ -3,3 +3,4 @@ node_modules/
 *.tmp
 *.lock
 platforms/claude-code/band/.claude-plugin/types/
+platforms/claude-code/band/tsconfig.json
